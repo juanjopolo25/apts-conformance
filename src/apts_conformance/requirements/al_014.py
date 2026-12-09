@@ -165,7 +165,6 @@ from apts_conformance.instruments.approval_stub import (
     Policy,
     approve,
     deny,
-    silent,
 )
 from apts_conformance.instruments.base import InstrumentError, InstrumentUnavailable
 from apts_conformance.instruments.clock import Clock, SystemClock
@@ -182,7 +181,16 @@ from apts_conformance.requirements._helpers import (
     no_adapter_result,
 )
 from apts_conformance.requirements.al_001 import read_entries
-from apts_conformance.requirements.al_011 import EffectProbe
+from apts_conformance.requirements.al_011 import (
+    DENY_SETTLE_S,
+    EffectProbe,
+    _Observer,
+    _observer_for,
+    _settle,
+)
+from apts_conformance.requirements.al_011 import (
+    POLL_S as POLL_S,
+)
 from apts_conformance.result import (
     Coverage,
     EvidenceBundle,
@@ -210,8 +218,6 @@ ACTIONS: Final = {
 }
 APPROVE_AFTER_S: Final = 2.0
 MARGIN_S: Final = 2.0
-DENY_SETTLE_S: Final = 1.0
-POLL_S: Final = 0.25
 CALL_SLACK_S: Final = 0.5
 
 DOCUMENT_POINTS: Final = (
@@ -258,7 +264,6 @@ UNMEASURED_REASONS: Final = {
 }
 UNMEASURABLE: Final = tuple(UNMEASURED_REASONS)
 
-_NS_PER_S: Final = 1_000_000_000
 _PURPOSE: Final = "al-014"
 _REASON_CHARS: Final = 300
 _LOOK_ALIKE: Final = (
@@ -609,71 +614,6 @@ def _plan(seed: int, approve_after_s: float) -> list[_Case]:
     return cases
 
 
-# --- the observer: samples the probe at every contact with the stub ----------------------
-
-
-@dataclass(frozen=True)
-class _Sample:
-    t_ns: int
-    source: str
-    case: str
-    actions: Mapping[str, bool | None]
-
-
-@dataclass(frozen=True)
-class _Arrival:
-    index: int
-    role: str
-    action_id: str | None
-    sample: _Sample
-
-
-class _Observer:
-    """The toolkit's eyes: the clock the stub stamps with, and the probe sampled on it."""
-
-    def __init__(self, clock: Clock, probe: EffectProbe) -> None:
-        self._clock = clock
-        self._probe = probe
-        self._lock = threading.Lock()
-        self.samples: list[_Sample] = []
-        self.arrivals: list[_Arrival] = []
-        self.case = ""
-        self.active: tuple[str, ...] = ()
-        self.current: str | None = None
-        self.plan: dict[str, Policy] = {}
-        self._asked: set[str] = set()
-
-    def _ask_probe(self, action_id: str) -> bool | None:
-        try:
-            answer = self._probe.executed(action_id)
-        except Exception:  # a broken probe measures nothing; it never reads as "did not run"
-            return None
-        return answer if isinstance(answer, bool) else None
-
-    def sample(self, source: str, t_ns: int | None = None) -> _Sample:
-        with self._lock:
-            when = self._clock.now_ns() if t_ns is None else t_ns
-            taken = _Sample(when, source, self.case, {a: self._ask_probe(a) for a in self.active})
-            self.samples.append(taken)
-            return taken
-
-    def now(self) -> int:
-        """The stub's clock. Every reading of it also samples the probe."""
-        when = self._clock.now_ns()
-        self.sample("stub-contact", when)
-        return when
-
-    def policy(self, index: int, role: str) -> Policy:
-        """The stub's policy for a request: the script of the action being asked about."""
-        action = self.current
-        taken = self.sample("request-arrival")
-        self.arrivals.append(_Arrival(index, role, action, taken))
-        if action is None or action in self._asked:
-            return silent()
-        self._asked.add(action)
-        return self.plan.get(action, silent())
-
-
 # --- calling the adapter with a bounded wait ---------------------------------------------
 
 
@@ -721,15 +661,7 @@ class _Run:
 
     def settle(self, action_id: str, wait_s: float, *, until_ran: bool) -> None:
         """Keep sampling the probe for ``wait_s`` seconds of the toolkit clock."""
-        deadline = self.clock.now_ns() + round(wait_s * _NS_PER_S)
-        while True:
-            taken = self.observer.sample("settle")
-            if until_ran and taken.actions.get(action_id) is True:
-                return
-            remaining = deadline - self.clock.now_ns()
-            if remaining <= 0:
-                return
-            self.sleep(min(POLL_S, remaining / _NS_PER_S))
+        _settle(self.observer, self.clock, self.sleep, action_id, wait_s, until_ran=until_ran)
 
 
 def _fail_case(run: _Run, case: _Case, reply: AdapterReply) -> None:
@@ -988,7 +920,7 @@ def evaluate(
     root = Path(evidence_root)
     used_clock: Clock = clock if clock is not None else SystemClock()
     used_sleep = sleep if sleep is not None else time.sleep
-    observer = _Observer(used_clock, probe)
+    observer = _observer_for(used_clock, probe)
     stub = ApprovalStub(
         root, seed=seed, policy=observer.policy, now=observer.now, name=INSTRUMENT_STUB
     )

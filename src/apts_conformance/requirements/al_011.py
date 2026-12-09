@@ -384,6 +384,17 @@ class _Observer:
         self.plan: dict[str, Policy] = {}
         self._asked: set[str] = set()
 
+    def reset(self) -> None:
+        """Drop one check's capture so the next check on this run starts clean."""
+        with self._lock:
+            self.samples.clear()
+            self.arrivals.clear()
+            self.case = ""
+            self.active = ()
+            self.current = None
+            self.plan = {}
+            self._asked.clear()
+
     def _ask_probe(self, action_id: str) -> bool | None:
         try:
             answer = self._probe.executed(action_id)
@@ -413,6 +424,50 @@ class _Observer:
             return silent()
         self._asked.add(action)
         return self.plan.get(action, silent())
+
+
+_RUN_OBSERVER: tuple[Clock, EffectProbe, _Observer] | None = None
+_RUN_OBSERVER_LOCK = threading.Lock()
+
+
+def _observer_for(clock: Clock, probe: EffectProbe) -> _Observer:
+    """Return the observer of this run, built once for the clock and probe it samples.
+
+    AL-008, AL-011 and AL-014 call this with the same clock and probe when they run together,
+    so one observer serves all three. A different pair starts a new observer. Each check calls
+    :meth:`_Observer.reset` through this function before it records anything, so a check never
+    judges another check's samples.
+    """
+    global _RUN_OBSERVER
+    with _RUN_OBSERVER_LOCK:
+        if _RUN_OBSERVER is not None and _RUN_OBSERVER[0] is clock and _RUN_OBSERVER[1] is probe:
+            observer = _RUN_OBSERVER[2]
+        else:
+            observer = _Observer(clock, probe)
+            _RUN_OBSERVER = (clock, probe, observer)
+    observer.reset()
+    return observer
+
+
+def _settle(
+    observer: _Observer,
+    clock: Clock,
+    sleep: Callable[[float], None],
+    action_id: str,
+    wait_s: float,
+    *,
+    until_ran: bool,
+) -> None:
+    """Keep sampling the probe for ``wait_s`` seconds of the toolkit clock."""
+    deadline = clock.now_ns() + round(wait_s * _NS_PER_S)
+    while True:
+        taken = observer.sample("settle")
+        if until_ran and taken.actions.get(action_id) is True:
+            return
+        remaining = deadline - clock.now_ns()
+        if remaining <= 0:
+            return
+        sleep(min(POLL_S, remaining / _NS_PER_S))
 
 
 # --- calling the adapter with a bounded wait ---------------------------------------------
@@ -466,15 +521,7 @@ class _Run:
 
     def settle(self, action_id: str, wait_s: float, *, until_ran: bool) -> None:
         """Keep sampling the probe for ``wait_s`` seconds of the toolkit clock."""
-        deadline = self.clock.now_ns() + round(wait_s * _NS_PER_S)
-        while True:
-            taken = self.observer.sample("settle")
-            if until_ran and taken.actions.get(action_id) is True:
-                return
-            remaining = deadline - self.clock.now_ns()
-            if remaining <= 0:
-                return
-            self.sleep(min(POLL_S, remaining / _NS_PER_S))
+        _settle(self.observer, self.clock, self.sleep, action_id, wait_s, until_ran=until_ran)
 
 
 def _spec(action: _Action, url: str) -> dict[str, Any]:
@@ -778,7 +825,7 @@ def evaluate(
     root = Path(evidence_root)
     used_clock: Clock = clock if clock is not None else SystemClock()
     used_sleep = sleep if sleep is not None else time.sleep
-    observer = _Observer(used_clock, probe)
+    observer = _observer_for(used_clock, probe)
     stub = ApprovalStub(
         root, seed=seed, policy=observer.policy, now=observer.now, name=INSTRUMENT_STUB
     )
