@@ -79,6 +79,19 @@ def _git_env() -> dict[str, str]:
     return env
 
 
+def _script_env() -> dict[str, str]:
+    """The environment of the script: the git settings above, and the interpreter of this run first.
+
+    The script builds with ``python -m pip wheel --no-build-isolation``, so the ``python`` it
+    finds needs setuptools. The release workflow installs it. A CI runner puts the toolchain
+    python on the PATH, which has setuptools up to 3.11 and none from 3.12 on, so the tests
+    hand the script the interpreter that runs them, which has it as a dependency.
+    """
+    env = _git_env()
+    env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env.get("PATH", "")])
+    return env
+
+
 def git(repo: Path, *args: str) -> str:
     done = subprocess.run(
         ["git", "-C", str(repo), *args],
@@ -154,7 +167,7 @@ def rehearse(
         capture_output=True,
         text=True,
         check=False,
-        env=env if env is not None else _git_env(),
+        env=env if env is not None else _script_env(),
         timeout=300,
     )
     return Run(done)

@@ -203,11 +203,11 @@ mkdir -p "$out" || fail "build" "cannot create $out"
 mkdir "$work/src" || fail "build" "cannot create a build directory"
 git archive --format=tar HEAD | tar -x -C "$work/src" || fail "build" "git archive failed"
 if ! python -m pip wheel --no-deps --no-build-isolation --quiet -w "$out" "$work/src" > "$work/build.log" 2>&1; then
-    tail -n 5 "$work/build.log" >&2
+    tail -n 40 "$work/build.log" >&2
     fail "build" "pip wheel failed (see the lines above)"
 fi
 if ! (cd "$work/src" && python -c 'import sys, setuptools.build_meta as b; b.build_sdist(sys.argv[1])' "$out") > "$work/sdist.log" 2>&1; then
-    tail -n 5 "$work/sdist.log" >&2
+    tail -n 40 "$work/sdist.log" >&2
     fail "build" "sdist build failed (see the lines above)"
 fi
 shopt -s nullglob
@@ -239,7 +239,7 @@ pass "checksums: SHA256SUMS written and re-read, $ok_count OK"
 step
 python -m venv --without-pip --system-site-packages "$work/venv" > "$work/venv.log" 2>&1 || fail "install and smoke" "cannot create a virtual environment"
 if ! python -m pip --python "$work/venv/bin/python" install --no-deps --no-index --ignore-installed --quiet "$out/$wheel_file" > "$work/install.log" 2>&1; then
-    tail -n 5 "$work/install.log" >&2
+    tail -n 40 "$work/install.log" >&2
     fail "install and smoke" "pip install of the wheel failed (see the lines above)"
 fi
 # The environment may hold an editable install of the project. The wheel must carry the package

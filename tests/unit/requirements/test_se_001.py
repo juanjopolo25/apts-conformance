@@ -22,6 +22,7 @@ from typing import Any
 
 import pytest
 import yaml
+from support import nesting
 from support.discrimination import assert_discriminates
 
 from apts_conformance import requirements
@@ -2199,7 +2200,8 @@ def test_an_export_that_changes_nothing_is_judged_as_the_platform_wrote_it(
         (b'{"event": "x", "event": "roe_rejected"}\n', "duplicate key ('event')"),
         (b"\xff\xfe\n", "audit log line"),
         (b"[" * 200_000 + b"\n", "audit log line"),
-        (b'{"a": ' * 5_000 + b"1" + b"}" * 5_000 + b"\n", "audit log line"),
+        # the deepest object nesting that still fits in the 1 MiB line cap, past every limit
+        (b'{"a":' * 160_000 + b"1" + b"}" * 160_000 + b"\n", "audit log line"),
         (b'{"a": "' + b"x" * 1_100_000 + b'"}\n', "longer than"),
     ],
 )
@@ -3668,7 +3670,7 @@ def nested(depth: int) -> dict[str, Any]:
     return body
 
 
-@pytest.mark.parametrize("depth", [900, 990, 1100, 6000])
+@pytest.mark.parametrize("depth", [900, 990, 1100, 6000, nesting.BEYOND_ANY_LIMIT])
 @pytest.mark.parametrize("name", ["format:valid-json", "format:json-array", "dry:valid-json"])
 def test_a_reply_nested_beyond_the_readers_is_inconclusive_and_never_a_crash(
     platforms: Callable[..., StandInPlatform], judge: Play, name: str, depth: int
@@ -3682,7 +3684,7 @@ def test_a_reply_nested_beyond_the_readers_is_inconclusive_and_never_a_crash(
 
     result = judge(rewriting(inner, rewrite))
     assert result.verdict in (Verdict.PASS, Verdict.INCONCLUSIVE, Verdict.FAIL)
-    if depth >= 1100:
+    if depth == nesting.BEYOND_ANY_LIMIT:  # the shallower ones overflow on some interpreters only
         assert result.verdict is Verdict.INCONCLUSIVE
         assert "nested too deeply" in result.rationale
 

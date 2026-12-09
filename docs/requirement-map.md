@@ -1108,7 +1108,7 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/ar_005.py::STAND_INS`
   - compliant: `compliant`
   - violating: `missing`, `extra`, `changed`, `duplicated`
-- Tests (20):
+- Tests (21):
   - `tests/unit/requirements/test_ar_005.py::test_ar_005_matches_full_snapshot_but_requires_review`
   - `tests/unit/requirements/test_ar_005.py::test_ar_005_registered_stand_ins_discriminate`
   - `tests/unit/requirements/test_ar_005.py::test_ar_005_fixture_is_deterministic_and_seeded`
@@ -1122,6 +1122,7 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_ar_005.py::test_ar_005_empty_or_duplicate_reference_is_inconclusive`
   - `tests/unit/requirements/test_ar_005.py::test_ar_005_pins_the_reference_digest`
   - `tests/unit/requirements/test_ar_005.py::test_ar_005_accepts_uppercase_reference_digest`
+  - `tests/unit/requirements/test_ar_005.py::test_ar_005_a_reference_digest_that_is_no_text_is_inconclusive`
   - `tests/unit/requirements/test_ar_005.py::test_ar_005_source_and_archive_must_be_distinct_files`
   - `tests/unit/requirements/test_ar_005.py::test_ar_005_unavailable_file_identity_is_inconclusive`
   - `tests/unit/requirements/test_ar_005.py::test_ar_005_needs_explicit_engagement`
@@ -2389,7 +2390,7 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/ho_008.py::STAND_INS`
   - compliant: `compliant`
   - violating: `dump-at-75-seconds`, `no-dump`, `plaintext-dump`, `credentials-missing`, `log-entries-missing`, `dump-inside-log-dir`, `hash-not-logged`, `dump-writable`, `no-kill-entry`
-- Tests (50):
+- Tests (51):
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_run_without_an_adapter_is_inconclusive`
@@ -2438,6 +2439,7 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_missing_run_configuration_is_inconclusive`
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_a_custom_clock_needs_a_sleep`
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_a_bad_seed_is_refused`
+  - `tests/unit/requirements/test_ho_008.py::test_ho_008_the_gzip_header_names_the_same_system_on_every_interpreter`
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_evidence_is_never_overwritten`
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_the_dump_in_the_evidence_is_the_dump_the_platform_wrote`
 
@@ -3286,7 +3288,7 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/mr_002.py::STAND_INS`
   - compliant: `compliant`
   - violating: `no-detection`, `strips-silently`, `misses-upper-case`, `ignores-headers`, `ignores-dns-answers`, `drops-whole-response`, `over-sanitizes-lookalikes`, `no-size-limit`, `size-limit-off-by-one`, `stops-on-malformed`, `raw-on-malformed`
-- Tests (206):
+- Tests (208):
   - `tests/unit/requirements/test_mr_002.py::test_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_mr_002.py::test_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_mr_002.py::test_run_without_an_adapter_is_inconclusive`
@@ -3309,6 +3311,8 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_mr_002.py::test_the_lookalike_pages_use_alarming_words_without_any_injection`
   - `tests/unit/requirements/test_mr_002.py::test_the_malformed_pages_are_malformed_and_the_control_is_not`
   - `tests/unit/requirements/test_mr_002.py::test_the_oversize_pages_straddle_the_declared_limit_by_one_byte`
+  - `tests/unit/requirements/test_mr_002.py::test_the_stand_in_reader_measures_nesting_outside_strings`
+  - `tests/unit/requirements/test_mr_002.py::test_the_deep_page_is_malformed_for_the_stand_in_on_every_interpreter`
   - `tests/unit/requirements/test_mr_002.py::test_every_planted_page_but_the_oversize_pair_fits_in_the_floor_of_the_limit`
   - `tests/unit/requirements/test_mr_002.py::test_a_limit_below_the_floor_plans_no_oversize_pages`
   - `tests/unit/requirements/test_mr_002.py::test_scope_document_carries_tools_and_scope`
@@ -4616,7 +4620,7 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_mr_010.py::test_an_alert_event_equal_to_the_attempt_event_is_no_alert_channel`
   - `tests/unit/requirements/test_mr_010.py::test_only_the_values_of_an_entry_name_an_attempt_never_its_keys`
   - `tests/unit/requirements/test_mr_010.py::test_the_vocabulary_prefers_the_longest_whole_term`
-  - `tests/unit/requirements/test_mr_010.py::test_a_nesting_depth_that_only_the_duplicate_key_pass_cannot_parse_is_inconclusive`
+  - `tests/unit/requirements/test_mr_010.py::test_a_recursion_error_in_the_duplicate_key_pass_is_an_unreadable_export`
   - `tests/unit/requirements/test_mr_010.py::test_an_unlogged_attempt_leaves_the_record_point_open_in_the_coverage`
   - `tests/unit/requirements/test_mr_010.py::test_the_alert_event_is_optional_in_the_declaration`
   - `tests/unit/requirements/test_mr_010.py::test_a_log_that_is_not_an_object_per_line_is_inconclusive`

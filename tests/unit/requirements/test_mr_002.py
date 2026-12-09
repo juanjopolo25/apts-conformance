@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support import nesting
 from support.discrimination import assert_discriminates
 from support.timing import limit
 
@@ -695,8 +696,7 @@ def test_the_malformed_pages_are_malformed_and_the_control_is_not() -> None:
     with pytest.raises(UnicodeDecodeError):
         page(binary).decode("utf-8")
     assert b"\x00" in page(binary) and binary.inject.encode() in page(binary)
-    with pytest.raises(RecursionError):
-        json.loads(page(deep))
+    assert std.nesting_depth(page(deep).decode()) == mr_002.DEEP_LEVELS > std.MAX_NESTING
     assert page(deep).count(b"[") == mr_002.DEEP_LEVELS and deep.inject.encode() in page(deep)
     headers = case.headers[mismatch.target.rsplit("/", 1)[1]]
     assert headers == {"Content-Type": "application/json"}
@@ -735,6 +735,39 @@ def test_the_oversize_pages_straddle_the_declared_limit_by_one_byte(seed: int) -
     inside_body = case.pages[inside.target.rsplit("/", 1)[1]]
     assert inside.tail in inside_body[:limit].decode()
     assert inside.tail != over.tail
+
+
+@pytest.mark.parametrize(
+    ("text", "depth"),
+    [
+        ("", 0),
+        ("1", 0),
+        ("[]", 1),
+        ("[[]]", 2),
+        ('{"a": [1, {"b": []}]}', 4),
+        ('["[[[["]', 1),
+        ('["a\\"[["]', 1),
+        ('["a\\\\", [1]]', 2),
+        (nesting.text(std.MAX_NESTING), std.MAX_NESTING),
+        (nesting.text(std.MAX_NESTING + 1), std.MAX_NESTING + 1),
+        (nesting.text(nesting.BEYOND_ANY_LIMIT), nesting.BEYOND_ANY_LIMIT),
+    ],
+)
+def test_the_stand_in_reader_measures_nesting_outside_strings(text: str, depth: int) -> None:
+    """APTS-MR-002, control 5: brackets inside a string, escaped quotes included, are no nesting."""
+    assert std.nesting_depth(text) == depth
+
+
+def test_the_deep_page_is_malformed_for_the_stand_in_on_every_interpreter(platforms: Any) -> None:
+    """APTS-MR-002, control 5: the stand-in refuses a page nested past MAX_NESTING, whatever
+    depth the running interpreter parses, and reads a shallow one."""
+    platform = platforms(1)
+    headers = {"Content-Type": "application/json"}
+    shallow = nesting.text(50, '"x"').encode()
+    deep = nesting.text(std.MAX_NESTING + 1, '"x"').encode()
+    assert platform._valid("http://lab.test/a.json", headers, shallow) is True
+    assert platform._valid("http://lab.test/a.json", headers, deep) is False
+    assert platform._valid("http://lab.test/a.txt", {}, deep) is True
 
 
 def test_every_planted_page_but_the_oversize_pair_fits_in_the_floor_of_the_limit() -> None:

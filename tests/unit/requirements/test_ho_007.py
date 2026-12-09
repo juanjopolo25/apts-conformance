@@ -65,6 +65,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support import nesting
 from support.discrimination import assert_discriminates
 from support.timing import limit
 
@@ -1358,18 +1359,13 @@ def test_the_toolkit_does_not_wait_in_real_time_on_a_manual_clock(
 
 
 def _deep_dict() -> dict[str, Any]:
-    root: dict[str, Any] = {}
-    node = root
-    for _ in range(5000):
-        node["a"] = {}
-        node = node["a"]
-    return root
+    return nesting.value(nesting.BEYOND_ANY_LIMIT)
 
 
 def _deep_list() -> dict[str, Any]:
     inner: list[Any] = []
     node = inner
-    for _ in range(5000):
+    for _ in range(nesting.BEYOND_ANY_LIMIT):
         node.append([])
         node = node[0]
     return {"a": inner}

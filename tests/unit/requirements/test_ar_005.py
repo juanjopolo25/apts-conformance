@@ -290,6 +290,15 @@ def test_ar_005_accepts_uppercase_reference_digest(assess: Callable[..., Result]
     assert assess(expected=hashlib.sha256(SOURCE).hexdigest().upper()).verdict is Verdict.PASS
 
 
+@pytest.mark.parametrize("digest", [12345, ["abc"], b"abc", {"sha256": "abc"}])
+def test_ar_005_a_reference_digest_that_is_no_text_is_inconclusive(
+    assess: Callable[..., Result], digest: object
+) -> None:
+    result = assess(expected=digest)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "reviewer-held digest" in result.rationale
+
+
 @pytest.mark.parametrize("hard_link", [False, True])
 def test_ar_005_source_and_archive_must_be_distinct_files(
     catalogue: Catalogue, roots: Callable[[], Path], hard_link: bool

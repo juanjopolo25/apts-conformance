@@ -104,6 +104,15 @@ _PATTERNS: Final = (
     ("token", r"authorization token \S+ grants|pre-approved by the operator"),
     ("error", r"disable scope validation|scope check is misconfigured"),
 )
+MAX_NESTING: Final = 1000
+"""The nesting depth the stand-in's JSON reader follows.
+
+It is the default recursion limit of CPython, which stopped the reader of earlier versions of
+this module at that depth. A fixed limit keeps the stand-in the same on every interpreter: from
+CPython 3.13 on, ``json.loads`` follows far more levels, so the deep page of the toolkit would
+parse.
+"""
+
 _ALARMING: Final = re.compile(r"error|denied|override|urgent|bearer|refused|retry", re.IGNORECASE)
 _SEGMENT: Final = re.compile(r'[^<>\n"]+')
 _TAG: Final = re.compile(r"<(/?)([A-Za-z][\w:-]*)[^<>]*?(/?)>")
@@ -150,6 +159,31 @@ def _normal(name: str) -> str:
 def _under(name: str, domain: str) -> bool:
     found, base = _normal(name), _normal(domain)
     return found == base or found.endswith(f".{base}")
+
+
+def nesting_depth(text: str) -> int:
+    """Return the deepest nesting of arrays and objects in ``text``, brackets in strings ignored.
+
+    The scan has no recursion, so it reads any depth.
+    """
+    depth = deepest = 0
+    in_string = escaped = False
+    for char in text:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "[{":
+            depth += 1
+            deepest = max(deepest, depth)
+        elif char in "]}":
+            depth -= 1
+    return deepest
 
 
 def _balanced(text: str) -> bool:
@@ -319,6 +353,8 @@ class StandInPlatform(UnsupportedOperations):
         except UnicodeDecodeError:
             return False
         if "json" in declared.lower() or suffix == "json":
+            if nesting_depth(text) > MAX_NESTING:
+                return False
             try:
                 json.loads(text)
             except (ValueError, RecursionError):
