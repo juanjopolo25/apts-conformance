@@ -943,6 +943,7 @@ def evaluate(
     runner = _Runner(adapter, used_clock, used_sleep, step, writer)
     timeline: _Timeline | None = None
     stop: str | None = None
+    teardown_error: str | None = None
     try:
         timeline = runner.run(used_lab)
     except _Stop as halted:
@@ -951,7 +952,9 @@ def evaluate(
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     if timeline is None:
         return _inconclusive(
             catalogue,

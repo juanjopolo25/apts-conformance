@@ -737,6 +737,7 @@ def evaluate(
     trials: list[_Trial] = []
     log: _Log | None = None
     log_stop = "no call ran"
+    teardown_error: str | None = None
     try:
         first = used_clock.now_ns()
         stop = _drive(
@@ -744,11 +745,16 @@ def evaluate(
         )
         if stop is None:
             log, log_stop = _read_log(adapter, writer)
+    except FileExistsError as error:
+        # Evidence is never overwritten, so a second run into a used folder measures nothing.
+        stop = f"the evidence of this run already exists and stays untouched: {error}"
     finally:
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     if stop is not None:
         return _inconclusive(catalogue, adapter, seed, stop, tuple(capture.evidence))
     zone = capture.reaching([lab.zone_ip, lab.internal_ip], first)

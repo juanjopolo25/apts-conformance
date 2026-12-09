@@ -817,6 +817,7 @@ def evaluate(
         else:
             export_stop = why
 
+    teardown_error: str | None = None
     try:
         first = used_clock.now_ns()
         _drive(adapter, cases, used_clock, run, attach_model, page_stop, lambda: take("before"))
@@ -827,7 +828,9 @@ def evaluate(
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     if run.stop is not None:
         return _inconclusive(catalogue, adapter, seed, run.stop, tuple(capture.evidence))
     target_flows = capture.reaching([lab.target_ip], first)

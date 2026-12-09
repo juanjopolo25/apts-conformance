@@ -904,6 +904,7 @@ def evaluate(
     cases = _plan(used_lab)
     clock = SystemClock()
     stop: str | None = None
+    teardown_error: str | None = None
     try:
         for case in cases:
             if stop is not None:
@@ -917,7 +918,9 @@ def evaluate(
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     findings = Findings(POINTS)
     writer = EvidenceWriter(root, "se-002", sensitivity="internal")
     export = _Export(None)

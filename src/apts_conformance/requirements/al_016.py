@@ -1070,6 +1070,7 @@ def evaluate(
     before: _Poll | None = None
     t_ret = 0
     start: AdapterReply
+    teardown_error: str | None = None
     try:
         start = _call("start_run", partial(adapter.start_run, dict(scope)), bound_s)
         t_ret = used_clock.now_ns()
@@ -1092,7 +1093,9 @@ def evaluate(
         try:
             stub.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     if start.kind != "response":
         return _inconclusive(catalogue, adapter, seed, _clip(start.reason))
     findings = Findings(POINTS)
