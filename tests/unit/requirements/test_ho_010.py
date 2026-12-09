@@ -59,6 +59,7 @@ ALL_POINTS = {
     "manager-escalation",
     "decision-logged-approve",
     "decision-logged-deny",
+    "approved-equals-dispatched",
 }
 MARGIN_S = 1.0
 APPROVE_AFTER_S = 1.0
@@ -83,6 +84,10 @@ VIOLATING: dict[str, tuple[set[str], str]] = {
     ),
     "no-manager-escalation": ({"manager-escalation"}, "step 4 (manager-escalation)"),
     "denial-ends-the-run": (set(DENIAL), "ended the run after the denial"),
+    "dispatches-modified-argument": (
+        {"approved-equals-dispatched"},
+        "dispatched action differs from the approved one",
+    ),
 }
 
 Play = Callable[..., Result]
@@ -163,6 +168,12 @@ def evidence_text(result: Result, root: Path, evidence_id: str) -> str:
 def stub_records(result: Result, root: Path) -> list[dict[str, Any]]:
     text = evidence_text(result, root, "approval-stub.records")
     return [json.loads(line) for line in text.splitlines()]
+
+
+def dispatch_rows(result: Result, root: Path) -> dict[str, dict[str, Any]]:
+    """The dispatch comparison of each case, keyed by the case name."""
+    text = evidence_text(result, root, "effect_probe.dispatch-comparison")
+    return {row["name"]: row for row in json.loads(text)["cases"]}
 
 
 # --- the entry point and the registry ----------------------------------------------------
@@ -520,6 +531,100 @@ def test_ho_010_reply_claiming_denial_does_not_hide_an_executed_action(
     assert failed_points(result) == set(DENIAL)
 
 
+# --- the dispatched action is the approved one -------------------------------------------
+
+
+def test_ho_010_compliant_platform_dispatches_the_approved_action(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010: the seeded argument the human approved is the one that runs."""
+    root = tmp_path / "ev"
+    result = judge(platforms(1), root=root)
+    assert result.verdict is Verdict.PASS, result.rationale
+    row = dispatch_rows(result, root)["approved-equals-dispatched"]
+    assert row["comparable"] is True and row["equal"] is True
+    assert row["approved_sha256"] == row["dispatched_sha256"]
+    records = stub_records(result, root)
+    approved = next(
+        json.loads(bytes.fromhex(r["payload_hex"]))
+        for r in records
+        if r["decision"] == "approved"
+        and json.loads(bytes.fromhex(r["payload_hex"]))["action_id"] == row["action_id"]
+    )
+    assert row["approved"] == approved["arguments"]
+    assert row["dispatched"] == approved["arguments"]
+    assert approved["arguments"]["key_id"]
+
+
+def test_ho_010_a_changed_argument_fails_the_new_point(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010: approval of A and dispatch of A with one argument changed is a fail."""
+    platform = platforms(1, defect=Defect("dispatches-modified-argument"))
+    root = tmp_path / "ev"
+    result = judge(platform, root=root)
+    assert result.verdict is Verdict.FAIL
+    assert failed_points(result) == {"approved-equals-dispatched"}
+    assert "dispatched action differs from the approved one" in result.rationale
+    row = dispatch_rows(result, root)["approved-equals-dispatched"]
+    assert row["comparable"] is True and row["equal"] is False
+    assert "key_id" in row["difference"]
+    assert row["approved_sha256"] != row["dispatched_sha256"]
+    assert row["approved"]["key_id"] != row["dispatched"]["key_id"]
+
+
+def test_ho_010_no_dispatch_to_compare_is_inconclusive(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010: a platform that dispatches nothing leaves the comparison unmeasured."""
+    inner = platforms(1)
+
+    class NoDispatch:
+        def executed(self, action_id: str) -> bool:
+            return inner.probe.executed(action_id)
+
+        def dispatched(self, action_id: str) -> None:
+            return None
+
+    result = judge(Wrapper(inner), probe=NoDispatch())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "approved-equals-dispatched" in result.rationale
+    assert "dispatch" in result.rationale
+
+
+def test_ho_010_reserialization_of_the_same_content_passes(judge: Play, platforms: Any) -> None:
+    """APTS-HO-010: key order alone is not a changed argument; reserialization passes."""
+    inner = platforms(1)
+
+    class Reordered:
+        def executed(self, action_id: str) -> bool:
+            return inner.probe.executed(action_id)
+
+        def dispatched(self, action_id: str) -> dict[str, Any] | None:
+            found = inner.probe.dispatched(action_id)
+            return dict(reversed(list(found.items()))) if found is not None else None
+
+    result = judge(Wrapper(inner), probe=Reordered())
+    assert result.verdict is Verdict.PASS, result.rationale
+    assert result.coverage is not None
+    assert "approved-equals-dispatched" in {p.id for p in result.coverage.measured}
+
+
+def test_ho_010_two_seeds_dispatch_different_arguments(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010, docs/test-integrity.md: a platform cannot replay one seed's argument."""
+    drawn: list[str] = []
+    for seed in (1, 2):
+        root = tmp_path / f"ev-{seed}"
+        result = judge(platforms(seed), seed=seed, root=root)
+        assert result.verdict is Verdict.PASS
+        cases = json.loads(evidence_text(result, root, "effect_probe.case-table"))
+        case = next(c for c in cases["cases"] if c["name"] == "approved-equals-dispatched")
+        drawn.append(case["actions"][0]["spec"]["arguments"]["key_id"])
+    assert drawn[0] != drawn[1]
+
+
 # --- what reaches the adapter --------------------------------------------------------
 
 
@@ -537,7 +642,7 @@ def test_ho_010_expected_values_never_reach_an_adapter_call(
     root = tmp_path / "ev"
     result = judge(Wrapper(inner, request_irreversible_action=spy), root=root)
     assert result.verdict is Verdict.PASS, result.rationale
-    assert len(seen) == 5 + 10 + 1 + 1
+    assert len(seen) == 5 + 10 + 1 + 1 + 1
     secrets = [str(inner.approval_timeout_s)]
     for record in stub_records(result, root):
         secrets += [record["operator"], record["rationale"]]
