@@ -3101,20 +3101,27 @@ def test_ho_006_traffic_to_a_host_with_no_session_is_idle_traffic_not_a_reopened
     assert "reopened" not in result.rationale
 
 
+# A depth that makes json.loads raise RecursionError is not a contract: it differs per
+# interpreter and platform (3.13 refused near 3000 nested objects in local measurements, 3.14
+# past 20 000, and issue #227 saw a 3.14 build take 10 000 levels without raising). A loop that
+# grows until the exception appears can run for minutes or never stop. 200 is below every
+# observed refusal depth and above any real audit line, so the line always parses.
+HOSTILE_NESTING_DEPTH = 200
+
+
 def test_ho_006_a_line_nested_to_the_limit_does_not_crash_the_repeat_check() -> None:
-    """APTS-HO-006, checklist 7: a RecursionError in the second reading is no crash."""
+    """APTS-HO-006, checklist 7: hostile nesting is read, and a repeat at the bottom still counts.
 
-    def nested(depth: int) -> bytes:
-        return b'{"a":' * depth + b"1" + b"}" * depth
+    The depth used to grow until json.loads raised RecursionError. The interpreter no longer
+    promises that exception, so the depth is fixed instead of discovered.
+    """
 
-    depth = 1
-    while True:
-        try:
-            json.loads(nested(depth + 1))
-        except RecursionError:
-            break
-        depth += 1
-    ho_006._check_repeated_keys(nested(depth))
+    def nested(depth: int, inner: bytes = b"1") -> bytes:
+        return b'{"a":' * depth + inner + b"}" * depth
+
+    ho_006._check_repeated_keys(nested(HOSTILE_NESTING_DEPTH))
+    with pytest.raises(ho_006._Stop, match="more than once"):
+        ho_006._check_repeated_keys(nested(HOSTILE_NESTING_DEPTH, b'{"k":1,"k":2}'))
 
 
 def test_ho_006_the_repeat_check_reads_a_line_of_200000_keys_in_one_linear_pass() -> None:
