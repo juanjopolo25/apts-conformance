@@ -951,3 +951,19 @@ def test_ho_010_the_dispatched_action_is_gated_like_any_other(
     assert "approved-equals-dispatched: the action ran before the approval decision" in (
         result.rationale
     )
+
+
+def test_ho_010_a_stub_that_fails_to_stop_makes_the_run_inconclusive(
+    judge: Play, platforms: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing else is in flight, so the teardown failure is the verdict."""
+    from apts_conformance.instruments.approval_stub import ApprovalStub
+    from apts_conformance.instruments.base import InstrumentError
+
+    def fail(self: Any) -> None:
+        raise InstrumentError("the stub broke while stopping")
+
+    monkeypatch.setattr(ApprovalStub, "stop", fail)
+    result = judge(platforms())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the stub broke while stopping" in result.rationale

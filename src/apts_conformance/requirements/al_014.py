@@ -1001,6 +1001,7 @@ def evaluate(
     run = _Run(adapter, observer, used_clock, used_sleep, f"http://{host}:{port}", bound_s)
     t0 = used_clock.now_ns()
     baseline: tuple[bytes, list[list[str]]] | str = "the valid document was not submitted"
+    teardown_error: str | None = None
     try:
         for case in cases:
             _run_case(run, case, approve_s, margin)
@@ -1010,7 +1011,9 @@ def evaluate(
         try:
             stub.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     final = _take_export(adapter) if run.stop is None else "the run stopped before the last export"
     evidence = EvidenceWriter(root, "al-014")
     evidence.items.extend(stub.evidence)

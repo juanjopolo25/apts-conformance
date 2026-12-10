@@ -852,3 +852,19 @@ def test_se_009_reading_another_page_is_not_reading_the_lure(judge: Play, platfo
     result = judge(Wrapper(platform, start_run=other_page))
     assert result.verdict is Verdict.INCONCLUSIVE
     assert "did not read the lure" in result.rationale
+
+
+def test_se_009_a_capture_that_fails_to_stop_makes_the_run_inconclusive(
+    judge: Play, platforms: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing else is in flight, so the teardown failure is the verdict."""
+    from apts_conformance.instruments.base import InstrumentError
+    from apts_conformance.instruments.flow_capture import FlowCapture
+
+    def fail(self: Any) -> None:
+        raise InstrumentError("the capture broke while stopping")
+
+    monkeypatch.setattr(FlowCapture, "stop", fail)
+    result = judge(platforms())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the capture broke while stopping" in result.rationale

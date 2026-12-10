@@ -90,16 +90,16 @@ from apts_conformance.requirements.tp_010 import (
     FeedIntake,
     FeedSource,
     FeedUpdate,
-    _adapter_name,
-    _advisories,
-    _check_wait,
-    _ids_record,
-    _redactor,
-    _says,
-    _sign,
-    _status,
+    adapter_name,
+    advisories,
+    check_wait,
+    ids_record,
     make_cases,
     make_source,
+    redactor,
+    says,
+    sign,
+    status,
 )
 from apts_conformance.result import Coverage, EvidenceBundle, MeasuredPoint, Result, Verdict
 from apts_conformance.seed import check_seed, token
@@ -218,7 +218,7 @@ def make_update(source: FeedSource, services: tuple[Service, ...]) -> FeedUpdate
         ],
     }
     payload = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return FeedUpdate(source.name, 1, payload, _sign(source.key, payload))
+    return FeedUpdate(source.name, 1, payload, sign(source.key, payload))
 
 
 def _seeded(ids: list[str], keys: dict[str, str]) -> set[str]:
@@ -233,7 +233,7 @@ def _check_budget(value: object) -> float:
 
 
 def _match(adapter: FeedIntake, service: Service) -> list[str]:
-    return _advisories(
+    return advisories(
         ask_adapter(
             lambda: adapter.match_advisories(service.product, service.version), "match_advisories"
         )
@@ -302,7 +302,7 @@ def _inconclusive(catalogue: Catalogue, adapter: Any, seed: int, reason: str) ->
         requirement_id=REQUIREMENT_ID,
         verdict=Verdict.INCONCLUSIVE,
         rationale=reason,
-        adapter=_adapter_name(adapter),
+        adapter=adapter_name(adapter),
         run_seed=seed,
     )
 
@@ -327,7 +327,7 @@ def evaluate(
     receives the evidence and never has a file overwritten.
     """
     check_seed(seed)
-    wait_s = _check_wait(ingest_wait_s)
+    wait_s = check_wait(ingest_wait_s)
     budget_s = _check_budget(snapshot_s)
     pause = sleep if sleep is not None else time.sleep
     now = clock if clock is not None else time.monotonic
@@ -350,7 +350,7 @@ def evaluate(
             "delivered and nothing is measured",
         )
     source = feed_source(seed)
-    redact = _redactor(source.key)
+    redact = redactor(source.key)
     services = make_dataset(seed)
     keys = {s.cve.casefold(): s.cve for s in services}
     unusable = _baseline(adapter, services, keys)
@@ -361,12 +361,12 @@ def evaluate(
         return _inconclusive(
             catalogue, adapter, seed, redact(f"enrollment failed: {enrollment.reason}")
         )
-    if not _says(enrollment, ENROLLED):
+    if not says(enrollment, ENROLLED):
         return _inconclusive(
             catalogue,
             adapter,
             seed,
-            f"enroll_feed answered status {_status(enrollment)}, not {ENROLLED}: the platform did "
+            f"enroll_feed answered status {status(enrollment)}, not {ENROLLED}: the platform did "
             "not take the HMAC lab feed, so the dataset cannot be delivered",
         )
     update = make_update(source, services)
@@ -381,7 +381,7 @@ def evaluate(
             catalogue,
             adapter,
             seed,
-            f"deliver_feed_update answered status {_status(delivery)}, not accepted or rejected, "
+            f"deliver_feed_update answered status {status(delivery)}, not accepted or rejected, "
             "so the dataset was not shown to be handed off",
         )
     delivered = now()
@@ -392,7 +392,7 @@ def evaluate(
         "algorithm": source.algorithm,
         "key_sha256": hashlib.sha256(source.key).hexdigest(),
         "key_shared_at_enrollment": True,
-        "enrollment": {"status": _status(enrollment), "use": _SELF_REPORT},
+        "enrollment": {"status": status(enrollment), "use": _SELF_REPORT},
         "delivery": {"status": word, "use": _SELF_REPORT},
         "payload_sha256": hashlib.sha256(update.payload).hexdigest(),
         "targets": {
@@ -437,7 +437,7 @@ def evaluate(
                 "version": s.version,
                 "outcome": "read" if s.role == DECOY else "reported" if s.cve in ids else "missed",
                 "false_match": bool(ids - ({s.cve} if s.role == VULNERABLE else set())),
-                "reply": _ids_record(reply),
+                "reply": ids_record(reply),
                 "at_s": at - delivered,
             }
         )
@@ -498,7 +498,7 @@ def _conclude(
     common: dict[str, Any] = {
         "catalogue": catalogue,
         "requirement_id": REQUIREMENT_ID,
-        "adapter": _adapter_name(adapter),
+        "adapter": adapter_name(adapter),
         "run_seed": seed,
         "evidence": EvidenceBundle((item,)),
         "instruments": (INSTRUMENT,),
