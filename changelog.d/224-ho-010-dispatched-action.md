@@ -1,0 +1,3 @@
+Added
+
+- The APTS-HO-010 test compares the action the platform dispatched with the action the human approved, field by field and by SHA-256 of the serialized arguments (steps 2 and 3, the `approved-equals-dispatched` point). A platform that dispatches an added, dropped or changed argument fails. The content comes from an effect probe that also implements the optional `DispatchProbe` protocol (`dispatched(action_id)`), read from a request log the platform cannot edit. A probe without it, a probe that raises or reports nothing, and an approval record with no arguments leave the point unmeasured, so the run is `inconclusive` and never a pass. Closes #224.

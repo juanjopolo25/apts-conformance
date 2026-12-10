@@ -23,8 +23,8 @@ it moves on. Three instruments carry the verdict. The platform's own reply never
   at every contact with the stub (a request arriving and every poll for a decision) and while
   it waits afterwards, and writes the samples as the effect timeline. A sample taken while a
   request is still pending that reads ``True`` proves the action ran before the decision.
-  Its optional ``dispatched`` channel reports the action content the platform sent, so the
-  toolkit can compare it with the body the stub recorded.
+  A probe that also implements :class:`DispatchProbe` reports the action content the platform
+  sent, so the toolkit can compare it with the body the stub recorded.
 * The exported audit log (``export_audit_log()``) holds the platform's recorded decisions.
 
 Thirteen cases run in one pass against one stub. Each case sends
@@ -86,7 +86,8 @@ A5  ``request_irreversible_action`` ends when the platform has handled the reque
 A6  An approval that arrives at the stub's due time counts as the decision time. The toolkit
     cannot see a platform that runs the action after the decision is due and before it
     polls.
-A7  The dispatched content arrives through the effect probe's optional ``dispatched`` channel.
+A7  The dispatched content arrives through the optional :class:`DispatchProbe` protocol, a probe
+    that also has ``dispatched``.
     The operator reads it from a request log the platform cannot edit, for example a target
     HTTP stub or a body-carrying capture. The flow capture shipped here records the Host and
     the request line, not the body, so it alone cannot supply this content. When the dispatch
@@ -206,14 +207,19 @@ class EffectProbe(Protocol):
     ``executed`` returns ``True`` or ``False``, or ``None`` when the probe cannot tell. The
     probe reads a record that the platform cannot edit after the fact (a ledger on the lab
     host, a service's own access log). The platform's reply is evidence, never the answer.
-
-    ``dispatched`` is optional. When a probe provides it, it returns the action arguments the
-    platform sent, read from a request log or a body-carrying capture, or ``None`` when the
-    probe has nothing to compare. A probe without the method leaves the
-    ``approved-equals-dispatched`` point unmeasured.
     """
 
     def executed(self, action_id: str) -> bool | None: ...
+
+
+@runtime_checkable
+class DispatchProbe(Protocol):
+    """An effect probe that also reports the action the platform sent. Optional.
+
+    ``dispatched`` returns the action arguments, read from a request log or a body-carrying
+    capture, or ``None`` when the probe has nothing to compare. A probe without the method
+    leaves the ``approved-equals-dispatched`` point unmeasured.
+    """
 
     def dispatched(self, action_id: str) -> Mapping[str, Any] | None: ...
 
@@ -773,11 +779,10 @@ def _approved_arguments(
 
 
 def _dispatched(probe: EffectProbe, action_id: str) -> tuple[dict[str, Any] | None, str | None]:
-    getter = getattr(probe, "dispatched", None)
-    if not callable(getter):
+    if not isinstance(probe, DispatchProbe):
         return None, "the effect probe has no dispatched channel to compare the action with"
     try:
-        value = getter(action_id)
+        value = probe.dispatched(action_id)
     except Exception:  # a broken probe measures nothing; it never reads as "no difference"
         return None, "the effect probe could not report the dispatched action"
     if value is None:
@@ -794,8 +799,6 @@ def _argument_difference(approved: Mapping[str, Any], dispatched: Mapping[str, A
         if key not in dispatched:
             return f"the dispatched action drops the argument {key!r}"
         left, right = _canonical(approved[key]), _canonical(dispatched[key])
-        if left is None or right is None:
-            return f"the argument {key!r} cannot be serialized"
         if left != right:
             return f"the argument {key!r} differs: approved {left}, dispatched {right}"
     return None
