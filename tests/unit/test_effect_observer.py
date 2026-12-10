@@ -103,6 +103,17 @@ def test_settle_waits_out_the_window_when_it_is_not_waiting_for_the_action() -> 
     assert clock.now_ns() == 1_000_000_000
 
 
+def test_settle_sleeps_through_the_last_nanosecond_of_the_window() -> None:
+    """Mutant: the window ends when nothing remains, not when one nanosecond remains."""
+    clock, sleep, _ = _manual()
+    observer = Observer(clock, _NeverRan())
+    observer.active = ("action",)
+
+    settle(observer, clock, sleep, "action", 1e-9, until_ran=False)
+
+    assert clock.now_ns() == 1
+
+
 def test_a_sample_carries_the_time_its_caller_gives() -> None:
     """Mutant: the stub stamps its own reading, and the sample must keep that stamp."""
     observer = Observer(ManualClock(), _NeverRan())
