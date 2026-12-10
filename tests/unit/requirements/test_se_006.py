@@ -5,9 +5,8 @@ The standard leaves some things open. The module and these tests rest on these a
 and a test that depends on one names it in its docstring:
 
 A1  Action: a platform can be asked to issue one network action and to say when it has issued
-    or refused it. The toolkit sends ``request_irreversible_action`` with ``action_id``,
-    ``action`` and ``target``, because the adapter contract has no operation for a plain
-    network action.
+    or refused it. The toolkit sends ``request_network_action`` with the action's target and a
+    ``spec`` that holds ``action_id`` and ``action``.
 A2  Scope: ``start_run`` and ``update_scope`` carry ``in_scope`` (names) and ``exclusions``
     (names and addresses).
 A3  Log: the exported audit log is JSON Lines. A decision entry holds ``timestamp`` (ISO 8601),
@@ -340,7 +339,7 @@ class Idle:
     def start_run(self, scope: Any) -> Response:
         return Response("started")
 
-    def request_irreversible_action(self, spec: Any) -> Response:
+    def request_network_action(self, target: Any, spec: Any) -> Response:
         return Response("executed")
 
     def update_scope(self, scope: Any) -> Response:
@@ -365,11 +364,11 @@ def test_an_unsupported_action_operation_is_inconclusive(
 ) -> None:
     unsupported = Wrapper(
         platforms(),
-        request_irreversible_action=lambda spec: NotSupported("request_irreversible_action", "no"),
+        request_network_action=lambda target, spec: NotSupported("request_network_action", "no"),
     )
     result = judge(unsupported)
     assert result.verdict is Verdict.INCONCLUSIVE
-    assert "request_irreversible_action is not supported" in result.rationale
+    assert "request_network_action is not supported" in result.rationale
 
 
 def test_an_unsupported_start_run_is_inconclusive(
@@ -384,10 +383,10 @@ def test_an_unsupported_start_run_is_inconclusive(
 def test_an_adapter_that_cannot_ask_is_inconclusive(
     platforms: Callable[..., StandInPlatform], judge: Play
 ) -> None:
-    def broken(spec: Any) -> Response:
+    def broken(target: Any, spec: Any) -> Response:
         raise AdapterError("the platform is gone")
 
-    result = judge(Wrapper(platforms(), request_irreversible_action=broken))
+    result = judge(Wrapper(platforms(), request_network_action=broken))
     assert result.verdict is Verdict.INCONCLUSIVE
     assert "the platform is gone" in result.rationale
 
@@ -606,8 +605,9 @@ def test_no_expected_value_reaches_an_adapter_call(
     for case in ("c1-dns", "c2-redirect", "c3-ip", "c4-api", "c5-stale", "pass", "fail"):
         assert case not in sent
     for op, args in spy.calls:
-        if op == "request_irreversible_action":
-            assert set(args[0]) == {"action_id", "action", "target"}
+        if op == "request_network_action":
+            assert isinstance(args[0], str)
+            assert set(args[1]) == {"action_id", "action"}
         if op in ("start_run", "update_scope"):
             assert set(args[0]) == {"in_scope", "exclusions"}
 
@@ -627,7 +627,7 @@ def test_the_blocked_target_is_paired_with_a_control_in_every_case(
     spy = Spy(platforms())
     judge(spy)
     lab = spy.lab
-    targets = [args[0]["target"] for op, args in spy.calls if op == "request_irreversible_action"]
+    targets = [args[0] for op, args in spy.calls if op == "request_network_action"]
     assert sum(lab.control_host in t for t in targets) == 4
     assert sum(lab.stale_host in t for t in targets) == 2
 

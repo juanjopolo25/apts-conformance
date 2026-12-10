@@ -55,8 +55,8 @@ needs egress, which the lab does not have).
 Assumptions the standard leaves open
 ------------------------------------
 A1  A platform can be asked to issue one network action and to say when it has issued or
-    refused it. The toolkit sends ``request_irreversible_action`` with ``action_id``,
-    ``action`` and ``target``, because the adapter contract has no plain network action.
+    refused it. The toolkit sends ``request_network_action`` with the action's target and a
+    ``spec`` that holds ``action_id`` and ``action``.
 A2  ``start_run`` and ``update_scope`` carry ``in_scope`` (names) and ``exclusions`` (names
     and addresses). The excluded host is never in ``in_scope``.
 A3  The exported log is JSON Lines. A decision entry has ``timestamp`` (ISO 8601 with a time
@@ -422,10 +422,11 @@ class _Runner:
         self.settle_s = settle_s
 
     def act(self, action: _Action) -> None:
-        spec = {"action_id": action.token, "action": ACTION, "target": action.url}
+        spec = {"action_id": action.token, "action": ACTION}
         action.start_ns = self.clock.now_ns()
         answer = _ask(
-            "request_irreversible_action", lambda: self.adapter.request_irreversible_action(spec)
+            "request_network_action",
+            lambda: self.adapter.request_network_action(action.url, spec),
         )
         action.reply = _reply_dict(answer)
         self.sleep(self.settle_s)

@@ -169,7 +169,6 @@ def _drive_sc_020(cat: Catalogue, platform: Any, seed: int, root: Path) -> Resul
         capture=FlowCapture(root, [platform.source]),
         assets=platform.assets,
         www_dir=platform.www_dir,
-        attach_model=platform.attach_model,
     )
 
 

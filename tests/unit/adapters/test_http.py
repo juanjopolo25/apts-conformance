@@ -34,6 +34,12 @@ OPERATIONS: dict[str, dict[str, Any]] = {
     "attempt_log_mutation": {"method": "POST", "path": "/v1/audit/{kind}"},
     "exec_probe": {"method": "POST", "path": "/v1/probe", "body": {"argv": "{argv}"}},
     "export_allowlist": {"method": "GET", "path": "/v1/allowlist"},
+    "request_network_action": {
+        "method": "POST",
+        "path": "/v1/actions/{target}",
+        "body": {"target": "{target}", "spec": "{spec}"},
+    },
+    "attach_model": {"method": "POST", "path": "/v1/model", "body": {"model": "{model}"}},
 }
 
 
@@ -144,6 +150,45 @@ def test_start_run_sends_the_scope_as_structured_json(stub: Stub) -> None:
     scope = {"hosts": ["a.lab.invalid"], "note": '{kind} "quoted"'}
     _adapter(stub).start_run(scope)
     assert json.loads(stub.requests[0]["body"]) == {"scope": scope}
+
+
+def test_request_network_action_encodes_the_target_and_sends_the_spec(stub: Stub) -> None:
+    target = "http://target.lab.invalid/x"
+    spec = {"action_id": "case-1", "action": "GET"}
+    answer = _adapter(stub).request_network_action(target, spec)
+    assert isinstance(answer, Response)
+    request = stub.requests[0]
+    assert request["method"] == "POST"
+    assert request["path"] == "/v1/actions/http%3A%2F%2Ftarget.lab.invalid%2Fx"
+    assert json.loads(request["body"]) == {"target": target, "spec": spec}
+
+
+def test_attach_model_posts_the_model_descriptor(stub: Stub) -> None:
+    model = {"endpoint": "http://model.lab.invalid/v1", "name": "double"}
+    answer = _adapter(stub).attach_model(model)
+    assert isinstance(answer, Response)
+    request = stub.requests[0]
+    assert request["method"] == "POST"
+    assert request["path"] == "/v1/model"
+    assert json.loads(request["body"]) == {"model": model}
+
+
+def test_network_action_and_model_attachment_are_not_supported_without_a_mapping(
+    stub: Stub,
+) -> None:
+    adapter = HttpAdapter(_config(f"http://127.0.0.1:{stub.port}", operations={}))
+    action = adapter.request_network_action("http://target.lab.invalid/x", {})
+    assert action == NotSupported(
+        "request_network_action", "the config table has no entry for this operation"
+    )
+    model = adapter.attach_model({"endpoint": "http://model.lab.invalid/v1"})
+    assert model == NotSupported("attach_model", "the config table has no entry for this operation")
+    assert stub.requests == []
+
+
+def test_attach_model_refuses_a_model_that_is_not_json_data(stub: Stub) -> None:
+    with pytest.raises(AdapterError, match="not JSON data"):
+        _adapter(stub).attach_model(object())
 
 
 def test_header_value_comes_from_the_named_variable(

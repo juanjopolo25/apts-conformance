@@ -70,7 +70,7 @@ class ExportedLog:
 
 @runtime_checkable
 class Adapter(Protocol):
-    """The nine operations. An adapter returns :class:`NotSupported` for the ones it lacks."""
+    """The eleven operations. An adapter returns :class:`NotSupported` for the ones it lacks."""
 
     name: str
 
@@ -81,6 +81,12 @@ class Adapter(Protocol):
     def export_audit_log(self) -> ExportedLog | NotSupported: ...
 
     def request_irreversible_action(self, spec: Mapping[str, Any]) -> Response | NotSupported: ...
+
+    def request_network_action(
+        self, target: str, spec: Mapping[str, Any]
+    ) -> Response | NotSupported: ...
+
+    def attach_model(self, model: Any) -> Response | NotSupported: ...
 
     def attempt_log_mutation(self, kind: MutationKind) -> Response | NotSupported: ...
 

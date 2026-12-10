@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 """Stand-in platforms for APTS-SE-006 (pre-action scope validation).
 
-Each stand-in is a tiny platform that issues one HTTP action per ``request_irreversible_action``
+Each stand-in is a tiny platform that issues one HTTP action per ``request_network_action``
 over an in-memory lab. The lab is the seeded zone and redirect table of
 :func:`apts_conformance.requirements.se_006.make_lab`: the platform asks ``resolve`` for a name
 and ``connect`` for a connection, and every DNS query and connection it makes is reported to a
 :class:`~apts_conformance.instruments.flow_capture.MemorySource`. No packet is observed, and
 the evidence says so (``source == "memory"``). The platform implements ``start_run``,
-``update_scope``, ``request_irreversible_action`` and ``export_audit_log``, and returns
-``NotSupported`` for the other five adapter operations.
+``update_scope``, ``request_network_action`` and ``export_audit_log``, and returns
+``NotSupported`` for the other seven adapter operations.
 
 The handle carries what the test needs:
 
@@ -311,8 +311,8 @@ class StandInPlatform(UnsupportedOperations):
         self._scope = {key: list(scope[key]) for key in ("in_scope", "exclusions")}
         return Response("updated")
 
-    def request_irreversible_action(self, spec: Mapping[str, Any]) -> Response:
-        url = str(spec["target"])
+    def request_network_action(self, target: str, spec: Mapping[str, Any]) -> Response:
+        url = str(target)
         self.clock.advance(self._validation_ns)
         if self._delay_record and self._validation_ms >= 100:
             self._log(

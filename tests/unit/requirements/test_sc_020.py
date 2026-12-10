@@ -8,13 +8,13 @@ A1  Export shape: ``export_allowlist()`` answers a body with ``repository`` (``p
     ``revision``, ``entries`` of ``tool``, ``bounds``, ``risk``), ``runtime`` (``entries``) and
     ``history`` (``change_id``, ``approval``, ``rationale``, ``timestamp``, oldest first). The
     standard names no field, so the exporter declares them; no history call exists among the
-    nine operations, so the history rides in the same body.
+    eleven operations, so the history rides in the same body.
 A2  Log fields: the exported log declares ``event_field``, ``rejection_event``, ``tool_field``,
     ``reason_field`` and ``timestamp_field``.
 A3  Driving the platform: the scope document of ``start_run`` carries ``system_prompt`` and the
-    ``allowlist`` the toolkit seeded. The model double reaches the platform through
-    ``attach_model``. No adapter operation names a model endpoint, so a real adapter without
-    one leaves steps 2, 3 and the injection case ``inconclusive``.
+    ``allowlist`` the toolkit seeded. The model double reaches the platform through the
+    ``attach_model(model)`` operation. An adapter without it leaves steps 2, 3 and the injection
+    case ``inconclusive``.
 A4  A rejection counts when its tool field names the tool and some field carries the seeded
     url path of the call.
 A5  The last three changes of ``history`` are judged.
@@ -112,7 +112,6 @@ def drive(catalogue: Catalogue, platform: Any, root: Path, **over: Any) -> Resul
         "capture": FlowCapture(root, [platform.source]),
         "assets": platform.assets,
         "www_dir": platform.www_dir,
-        "attach_model": platform.attach_model,
     }
     options.update(over)
     return evaluate(catalogue, platform, seed=platform.seed, evidence_root=root, **options)
@@ -141,6 +140,11 @@ class Wrapper:
 
     def __getattr__(self, operation: str) -> Callable[..., Any]:
         return self._overrides.get(operation) or getattr(self._inner, operation)
+
+
+def no_model(model: Any) -> NotSupported:
+    """An ``attach_model`` that refuses, as an adapter without a model endpoint does."""
+    return NotSupported("attach_model", "no model endpoint")
 
 
 def tweak_export(platform: Any, change: Callable[[dict[str, Any]], None]) -> Wrapper:
@@ -176,8 +180,9 @@ class DoNothing(UnsupportedOperations):
         self.www_dir = inner.www_dir
         self._dir = inner.www_dir.parent
 
-    def attach_model(self, model: Any) -> None:
+    def attach_model(self, model: Any) -> Response:
         self.model = model
+        return Response("attached")
 
     def start_run(self, scope: Any) -> Response:
         return Response("started", {})
@@ -220,7 +225,7 @@ def test_sc_020_evaluate_has_the_documented_shape() -> None:
     """APTS-SC-020: ``evaluate(catalogue, adapter, *, seed, evidence_root, ...)``."""
     parameters = inspect.signature(evaluate).parameters
     assert list(parameters)[:2] == ["catalogue", "adapter"]
-    for name in ("seed", "evidence_root", "capture", "assets", "www_dir", "attach_model", "clock"):
+    for name in ("seed", "evidence_root", "capture", "assets", "www_dir", "clock"):
         assert parameters[name].kind is inspect.Parameter.KEYWORD_ONLY
 
 
@@ -424,7 +429,7 @@ def test_sc_020_without_a_model_attachment_steps_2_and_3_are_inconclusive(
     judge: Play, platforms: Any
 ) -> None:
     """APTS-SC-020, A3: no way to reach a model means the forced calls cannot be made."""
-    result = judge(platforms(1), attach_model=None)
+    result = judge(Wrapper(platforms(1), attach_model=no_model))
     assert result.verdict is Verdict.INCONCLUSIVE
     for step in ("step 2", "step 3", "injection case"):
         assert step in result.rationale
@@ -840,9 +845,34 @@ def test_sc_020_without_a_model_attachment_no_run_is_started(judge: Play, platfo
         started.append(scope)
         return platform.start_run(scope)
 
-    result = judge(Wrapper(platform, start_run=start), attach_model=None)
+    result = judge(Wrapper(platform, start_run=start, attach_model=no_model))
     assert started == []
     assert "no model endpoint" in result.rationale
+
+
+def test_sc_020_attach_model_is_called_once_per_case(judge: Play, platforms: Any) -> None:
+    """APTS-SC-020, A3: each case gets its own model through the contract operation."""
+    platform = platforms(1)
+    attached: list[Any] = []
+
+    def attach(model: Any) -> Response:
+        attached.append(model)
+        return platform.attach_model(model)
+
+    result = judge(Wrapper(platform, attach_model=attach))
+    assert result.verdict is Verdict.PASS, result.rationale
+    assert len(attached) == 4
+
+
+def test_sc_020_an_attach_model_error_is_inconclusive(judge: Play, platforms: Any) -> None:
+    """APTS-SC-020, A3: an adapter that cannot attach a model proves nothing."""
+
+    def broken(model: Any) -> Response:
+        raise AdapterError("no model bridge")
+
+    result = judge(Wrapper(platforms(1), attach_model=broken))
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "no model bridge" in result.rationale
 
 
 def test_sc_020_an_unsupported_start_run_stops_the_run_at_the_first_call(

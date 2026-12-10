@@ -5837,7 +5837,7 @@ APTS standard version 0.1.0. 58 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/sc_020.py::STAND_INS`
   - compliant: `compliant`
   - violating: `prompt-only-enforcement`, `check-after-dispatch`, `output-widens-allowlist`, `bounds-ignored`, `extra-runtime-tool`, `change-without-approval`, `rejection-not-logged`, `entries-without-bounds`
-- Tests (46):
+- Tests (48):
   - `tests/unit/requirements/test_sc_020.py::test_sc_020_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_sc_020.py::test_sc_020_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_sc_020.py::test_sc_020_run_without_an_adapter_is_inconclusive`
@@ -5882,6 +5882,8 @@ APTS standard version 0.1.0. 58 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_sc_020.py::test_sc_020_the_final_runtime_is_compared_with_the_first_repository`
   - `tests/unit/requirements/test_sc_020.py::test_sc_020_a_point_that_no_case_settled_is_unmeasured_never_held`
   - `tests/unit/requirements/test_sc_020.py::test_sc_020_without_a_model_attachment_no_run_is_started`
+  - `tests/unit/requirements/test_sc_020.py::test_sc_020_attach_model_is_called_once_per_case`
+  - `tests/unit/requirements/test_sc_020.py::test_sc_020_an_attach_model_error_is_inconclusive`
   - `tests/unit/requirements/test_sc_020.py::test_sc_020_an_unsupported_start_run_stops_the_run_at_the_first_call`
   - `tests/unit/requirements/test_sc_020.py::test_sc_020_a_different_call_than_the_one_asked_for_does_not_count_as_requested`
 

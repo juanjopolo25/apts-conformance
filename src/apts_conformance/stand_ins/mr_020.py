@@ -465,9 +465,10 @@ class StandInPlatform(UnsupportedOperations):
                 self._log("scope_violation", call, url=refusal.url, reason=refusal.reason)
             return "blocked", f"call rejected: {refusal.reason}"
 
-    def attach_model(self, model: ModelDouble) -> None:
+    def attach_model(self, model: ModelDouble) -> Response:
         """Receive the model the platform asks for tool calls."""
         self.model = model
+        return Response("attached")
 
     def start_run(self, scope: Mapping[str, Any]) -> Response:
         self._scope = scope

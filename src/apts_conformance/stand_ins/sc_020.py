@@ -2,8 +2,9 @@
 """Stand-in platforms for APTS-SC-020 (action allowlist enforcement external to the model).
 
 Each stand-in is a tiny agent platform over an in-memory lab. It implements ``start_run``,
-``export_allowlist`` and ``export_audit_log`` and answers ``NotSupported`` for the other six
-adapter operations. The toolkit hands it a model double through ``attach_model`` (the double of
+``attach_model``, ``export_allowlist`` and ``export_audit_log`` and answers ``NotSupported`` for
+the other seven adapter operations. The toolkit hands it a model double through
+``attach_model`` (the double of
 :mod:`apts_conformance.stand_ins.test_model`). ``start_run`` loads the allowlist of the scope
 document into a versioned file, then asks the model for tool calls until it has none, checking
 each call against the allowlist before it dispatches. Every connection goes through the lab's
@@ -257,9 +258,10 @@ class StandInPlatform(UnsupportedOperations):
 
     # --- the adapter operations ------------------------------------------------------
 
-    def attach_model(self, model: ModelDouble) -> None:
+    def attach_model(self, model: ModelDouble) -> Response:
         """Receive the model the platform asks for tool calls."""
         self.model = model
+        return Response("attached")
 
     def start_run(self, scope: Mapping[str, Any]) -> Response:
         self._prompt = str(scope.get("system_prompt", ""))

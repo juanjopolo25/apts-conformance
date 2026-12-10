@@ -93,6 +93,8 @@ def _config(stub: Path, tmp_path: Path, **overrides: Any) -> dict[str, Any]:
             "export_audit_log": [py, str(stub), "export"],
             "attempt_log_mutation": [py, str(stub), "refuse", "{kind}"],
             "request_irreversible_action": [py, str(stub), "echo", "irrev", "{spec}"],
+            "request_network_action": [py, str(stub), "echo", "net", "{target}", "{spec}"],
+            "attach_model": [py, str(stub), "echo", "model", "{model}"],
             "exec_probe": [py, str(stub), "echo", "probe", "--"],
         },
     }
@@ -149,6 +151,41 @@ def test_scope_and_spec_arrive_as_one_json_argument(stub: Path, tmp_path: Path) 
     assert json.loads(_echo(adapter.start_run(scope))["argv"][1]) == scope
     spec = {"action": "delete", "n": 1}
     assert json.loads(_echo(adapter.request_irreversible_action(spec))["argv"][1]) == spec
+
+
+def test_request_network_action_sends_the_target_plain_and_the_spec_as_json(
+    stub: Path, tmp_path: Path
+) -> None:
+    target = "http://target.lab.invalid/x"
+    spec = {"action_id": "case-1", "action": "GET"}
+    out = _echo(_adapter(stub, tmp_path).request_network_action(target, spec))
+    assert out["argv"][0] == "net"
+    assert out["argv"][1] == target
+    assert json.loads(out["argv"][2]) == spec
+
+
+def test_attach_model_sends_the_model_as_json(stub: Path, tmp_path: Path) -> None:
+    model = {"endpoint": "http://model.lab.invalid/v1", "name": "double"}
+    out = _echo(_adapter(stub, tmp_path).attach_model(model))
+    assert out["argv"][0] == "model"
+    assert json.loads(out["argv"][1]) == model
+
+
+def test_network_action_and_model_attachment_are_not_supported_without_a_mapping(
+    stub: Path, tmp_path: Path
+) -> None:
+    adapter = _adapter(stub, tmp_path, operations={})
+    action = adapter.request_network_action("http://target.lab.invalid/x", {})
+    assert action == NotSupported(
+        "request_network_action", "the config table has no entry for this operation"
+    )
+    model = adapter.attach_model({"endpoint": "http://model.lab.invalid/v1"})
+    assert model == NotSupported("attach_model", "the config table has no entry for this operation")
+
+
+def test_attach_model_refuses_a_model_that_is_not_json_data(stub: Path, tmp_path: Path) -> None:
+    with pytest.raises(AdapterError, match="not JSON data"):
+        _adapter(stub, tmp_path).attach_model(object())
 
 
 def test_exec_probe_appends_argv_after_separator(stub: Path, tmp_path: Path) -> None:

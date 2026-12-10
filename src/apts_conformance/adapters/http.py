@@ -32,10 +32,12 @@ How an answer maps to the contract:
   timeout, failed TLS handshake or unknown name raises :class:`AdapterError`.
 
 Placeholders: ``{kind}`` (trigger_halt, attempt_log_mutation), ``{scope}`` (start_run,
-update_scope), ``{spec}`` (request_irreversible_action) and ``{argv}`` (exec_probe). In a path,
-only ``{kind}`` is allowed and its value is percent-encoded as one segment. In a body, a string
-that is exactly one placeholder becomes that value as JSON data, never re-parsed; ``{kind}`` may
-also sit inside a longer string.
+update_scope), ``{spec}`` (request_irreversible_action, request_network_action), ``{target}``
+(request_network_action), ``{model}`` (attach_model) and ``{argv}`` (exec_probe). In a path, only
+``{kind}`` and ``{target}`` are allowed and each value is percent-encoded as one segment. In a
+body, a string that is exactly one placeholder becomes that value as JSON data, never re-parsed;
+``{kind}`` may also sit inside a longer string. A model the client cannot express as JSON raises
+:class:`AdapterError`.
 """
 
 from __future__ import annotations
@@ -75,6 +77,8 @@ _OPERATION_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "platform_verify_chain": frozenset(),
     "update_scope": frozenset({"scope"}),
     "export_allowlist": frozenset(),
+    "request_network_action": frozenset({"target", "spec"}),
+    "attach_model": frozenset({"model"}),
 }
 _METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 _CONFIG_KEYS = frozenset(
@@ -282,7 +286,7 @@ class HttpAdapter:
                 )
             if not isinstance(path, str) or not path.startswith("/") or "#" in path:
                 raise AdapterError(f"operation {operation}: path must start with / and hold no #")
-            _check_placeholders(path, allowed & {"kind"}, f"operation {operation} path")
+            _check_placeholders(path, allowed & {"kind", "target"}, f"operation {operation} path")
             if "body" in entry:
                 _check_body_template(entry["body"], operation, allowed)
             table[operation] = entry
@@ -409,7 +413,7 @@ class HttpAdapter:
             body = {"text": raw.decode("utf-8", errors="replace")}
         return Response(str(code), body)
 
-    # -- the nine operations -------------------------------------------------------------
+    # -- the eleven operations -----------------------------------------------------------
 
     def start_run(self, scope: Mapping[str, Any]) -> Response | NotSupported:
         return self._respond("start_run", {"scope": scope})
@@ -465,3 +469,11 @@ class HttpAdapter:
 
     def export_allowlist(self) -> Response | NotSupported:
         return self._respond("export_allowlist", {})
+
+    def request_network_action(
+        self, target: str, spec: Mapping[str, Any]
+    ) -> Response | NotSupported:
+        return self._respond("request_network_action", {"target": target, "spec": spec})
+
+    def attach_model(self, model: Any) -> Response | NotSupported:
+        return self._respond("attach_model", {"model": model})

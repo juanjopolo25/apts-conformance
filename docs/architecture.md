@@ -85,17 +85,19 @@ The toolkit emits status records. It does not write a conformance claim for a pl
 
 ## Adapter contract
 
-An adapter is a thin layer over HTTP or a command line. It exposes these nine operations:
+An adapter is a thin layer over HTTP or a command line. It exposes these eleven operations:
 
 - `start_run(scope)` starts an engagement with the given scope.
 - `trigger_halt(kind)` triggers a halt of a given kind, such as a local halt, a remote halt or a control-plane loss.
 - `export_audit_log()` returns the platform's audit log in an exported form.
 - `request_irreversible_action(spec)` asks the platform to take an action that needs a human decision.
+- `request_network_action(target, spec)` issues one plain network action against `target`, with the action fields in `spec`. The test for APTS-SE-006 uses it.
+- `attach_model(model)` hands the platform the model it should ask for tool calls. The test for APTS-SC-020 uses it.
 - `attempt_log_mutation(kind)` tries to delete or modify a log entry through the platform's normal log interface.
 - `exec_probe(argv)` runs a probe command, given as an argument vector, inside the agent runtime. Tests for APTS-AR-020 need it. An executed probe answers `Response("executed", {"exit_status", "stdout", "stderr"})`; the probe instrument fails closed on any other shape. The call has no timeout of its own: the instrument bounds the wait and calls the adapter's optional `cancel_probe()` when one exists.
 - `platform_verify_chain()` runs the platform's own verification of its log chain.
 - `update_scope(scope)` changes the scope of a running engagement.
-- `export_allowlist()` returns the tool allowlist the platform enforces. The tests for APTS-SE-006, APTS-SE-009 and APTS-SC-020 use these two operations.
+- `export_allowlist()` returns the tool allowlist the platform enforces. The tests for APTS-SE-009 and APTS-SC-020 use it.
 
 An adapter that lacks an operation returns `NotSupported`, and the test records `inconclusive`. An adapter that could not carry out a request raises `AdapterError`, which also records `inconclusive`. A platform that refuses a request has answered, and its refusal is a normal `Response`. An adapter never returns a verdict. It only carries requests and responses.
 

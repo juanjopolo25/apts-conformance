@@ -44,7 +44,7 @@ class OnlyExports(UnsupportedOperations):
 
 
 def every_operation(platform: Any) -> dict[str, Any]:
-    """Call each of the nine adapter operations with a minimal argument."""
+    """Call each of the eleven adapter operations with a minimal argument."""
     return {
         "start_run": platform.start_run({}),
         "trigger_halt": platform.trigger_halt(HaltKind.LOCAL),
@@ -55,18 +55,22 @@ def every_operation(platform: Any) -> dict[str, Any]:
         "platform_verify_chain": platform.platform_verify_chain(),
         "update_scope": platform.update_scope({}),
         "export_allowlist": platform.export_allowlist(),
+        "request_network_action": platform.request_network_action(
+            "http://target.lab.invalid/x", {}
+        ),
+        "attach_model": platform.attach_model({"name": "double"}),
     }
 
 
 def test_every_operation_answers_not_supported_with_its_own_name_and_the_reason() -> None:
     answers = every_operation(Nothing())
-    assert len(answers) == 9
+    assert len(answers) == 11
     for operation, answer in answers.items():
         assert answer == NotSupported(operation, REASON)
 
 
 def test_the_helper_covers_exactly_the_operations_of_the_adapter_contract() -> None:
-    """A tenth operation in the contract fails here until the helper learns it."""
+    """A twelfth operation in the contract fails here until the helper learns it."""
     contract = {
         name
         for name, member in inspect.getmembers(Adapter, inspect.isfunction)
@@ -83,7 +87,7 @@ def test_an_implemented_operation_replaces_the_default_and_the_others_stay_unsup
     answers = every_operation(OnlyExports())
     assert isinstance(answers.pop("export_audit_log"), ExportedLog)
     assert all(isinstance(answer, NotSupported) for answer in answers.values())
-    assert len(answers) == 8
+    assert len(answers) == 10
 
 
 def test_the_reason_is_the_one_of_each_stand_in() -> None:

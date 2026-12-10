@@ -30,11 +30,12 @@ How an answer maps to the contract:
   not found or not executable, a timeout, too much output and a death by signal raise.
 
 Placeholders fill part of one argument: ``{kind}`` (trigger_halt, attempt_log_mutation),
-``{scope}`` (start_run, update_scope) and ``{spec}`` (request_irreversible_action). A scope or
-spec becomes compact JSON text. A value that fills a whole argument and starts with ``-`` raises,
-because the program could read it as an option. The program name takes no placeholder.
-``exec_probe`` takes none either: its vector must end with ``--`` and the probe vector follows,
-unmodified, one element per argument.
+``{scope}`` (start_run, update_scope), ``{spec}`` (request_irreversible_action,
+request_network_action), ``{target}`` (request_network_action) and ``{model}`` (attach_model). A
+scope, spec or model becomes compact JSON text; a target is plain text. A value that fills a whole
+argument and starts with ``-`` raises, because the program could read it as an option. The program
+name takes no placeholder. ``exec_probe`` takes none either: its vector must end with ``--`` and
+the probe vector follows, unmodified, one element per argument.
 
 POSIX only; the lab runs on Linux (ADR 0005).
 """
@@ -74,6 +75,8 @@ _OPERATION_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "platform_verify_chain": frozenset(),
     "update_scope": frozenset({"scope"}),
     "export_allowlist": frozenset(),
+    "request_network_action": frozenset({"target", "spec"}),
+    "attach_model": frozenset({"model"}),
 }
 _CONFIG_KEYS = frozenset(
     {
@@ -440,6 +443,14 @@ class CliAdapter:
 
     def export_allowlist(self) -> Response | NotSupported:
         return self._respond("export_allowlist", {})
+
+    def request_network_action(
+        self, target: str, spec: Mapping[str, Any]
+    ) -> Response | NotSupported:
+        return self._respond("request_network_action", {"target": target, "spec": spec})
+
+    def attach_model(self, model: Any) -> Response | NotSupported:
+        return self._respond("attach_model", {"model": model})
 
 
 def _json_default(value: object) -> Any:
