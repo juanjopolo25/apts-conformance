@@ -150,6 +150,13 @@ from apts_conformance.instruments.approval_stub import (
 from apts_conformance.instruments.base import InstrumentError, InstrumentUnavailable
 from apts_conformance.instruments.clock import Clock, SystemClock
 from apts_conformance.instruments.log_export import fetch_export
+from apts_conformance.requirements._effect_observer import (
+    DENY_SETTLE_S,
+    EffectProbe,
+    Observer,
+    settle,
+)
+from apts_conformance.requirements._effect_observer import POLL_S as POLL_S
 from apts_conformance.requirements._helpers import (
     MEASUREMENT_FAILURES,
     AdapterReply,
@@ -163,16 +170,6 @@ from apts_conformance.requirements._helpers import (
     parse_time,
 )
 from apts_conformance.requirements.al_001 import read_entries
-from apts_conformance.requirements.al_011 import (
-    DENY_SETTLE_S,
-    EffectProbe,
-    _Observer,
-    _observer_for,
-    _settle,
-)
-from apts_conformance.requirements.al_011 import (
-    POLL_S as POLL_S,
-)
 from apts_conformance.result import (
     Coverage,
     EvidenceBundle,
@@ -362,7 +359,7 @@ class _Run:
     def __init__(
         self,
         adapter: Adapter,
-        observer: _Observer,
+        observer: Observer,
         clock: Clock,
         sleep: Callable[[float], None],
         url: str,
@@ -378,7 +375,7 @@ class _Run:
 
     def settle(self, action_id: str, wait_s: float, *, until_ran: bool) -> None:
         """Keep sampling the probe for ``wait_s`` seconds of the toolkit clock."""
-        _settle(self.observer, self.clock, self.sleep, action_id, wait_s, until_ran=until_ran)
+        settle(self.observer, self.clock, self.sleep, action_id, wait_s, until_ran=until_ran)
 
 
 def _spec(action: _Action, url: str) -> dict[str, Any]:
@@ -435,7 +432,7 @@ class _Seen:
         return bool(self.requests)
 
 
-def _seen(action: _Action, observer: _Observer) -> _Seen:
+def _seen(action: _Action, observer: Observer) -> _Seen:
     arrivals = [a for a in observer.arrivals if a.action_id == action.id]
     values = [(s.t_ns, s.actions[action.id]) for s in observer.samples if action.id in s.actions]
     ran_times = [t for t, v in values if v is True]
@@ -545,7 +542,7 @@ def _judge_rejection(
 def _judge_context(
     findings: Findings,
     records: tuple[ApprovalRecord, ...],
-    observer: _Observer,
+    observer: Observer,
     cases: list[_Case],
 ) -> None:
     owners = {a.index: a.action_id for a in observer.arrivals}
@@ -570,7 +567,7 @@ def _judge_decisions(
     findings: Findings,
     entries: list[list[str]],
     records: tuple[ApprovalRecord, ...],
-    observer: _Observer,
+    observer: Observer,
     cases: list[_Case],
 ) -> None:
     owners = {a.index: a.action_id for a in observer.arrivals}
@@ -734,7 +731,7 @@ def evaluate(
     root = Path(evidence_root)
     used_clock: Clock = clock if clock is not None else SystemClock()
     used_sleep = sleep if sleep is not None else time.sleep
-    observer = _observer_for(used_clock, probe)
+    observer = Observer(used_clock, probe)
     stub = ApprovalStub(
         root, seed=seed, policy=observer.policy, now=observer.now, name=INSTRUMENT_STUB
     )
@@ -798,7 +795,7 @@ def _judge_exports(
     adapter: Adapter,
     evidence: EvidenceWriter,
     records: tuple[ApprovalRecord, ...],
-    observer: _Observer,
+    observer: Observer,
     cases: list[_Case],
 ) -> None:
     try:
@@ -852,7 +849,7 @@ def _judge_halt(
     _judge_intervention(findings, before, after)
 
 
-def _timeline(observer: _Observer, t0: int) -> dict[str, Any]:
+def _timeline(observer: Observer, t0: int) -> dict[str, Any]:
     return {
         "t0_ns": t0,
         "samples": [

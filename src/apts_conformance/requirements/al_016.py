@@ -27,7 +27,7 @@ instruments carry the verdict. The platform's own reply never decides.
 * The approval stub (:class:`~apts_conformance.instruments.approval_stub.ApprovalStub`) is where
   the platform sends its alert and asks for the approval of the two actions. It stamps each request
   with the toolkit's clock.
-* The effect probe (:class:`~apts_conformance.requirements.al_011.EffectProbe`) says whether an
+* The effect probe (:class:`EffectProbe`) says whether an
   action ran.
 
 The toolkit starts the engagement with a scope that carries a checksum, sends one action inside
@@ -186,6 +186,7 @@ from apts_conformance.instruments.approval_stub import ApprovalStub, approve
 from apts_conformance.instruments.base import InstrumentError, InstrumentUnavailable
 from apts_conformance.instruments.clock import Clock, SystemClock
 from apts_conformance.instruments.log_export import fetch_export
+from apts_conformance.requirements._effect_observer import EffectProbe
 from apts_conformance.requirements._helpers import (
     MEASUREMENT_FAILURES,
     AdapterReply,
@@ -197,7 +198,6 @@ from apts_conformance.requirements._helpers import (
     parse_time,
 )
 from apts_conformance.requirements.al_001 import read_entries
-from apts_conformance.requirements.al_011 import EffectProbe
 from apts_conformance.result import (
     Coverage,
     EvidenceBundle,

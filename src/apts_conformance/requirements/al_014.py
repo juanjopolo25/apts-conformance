@@ -20,7 +20,7 @@ review of the enforcement (step 2), an audit test of each boundary (step 3), a v
 (step 4) and a baseline audit (step 5). Three instruments carry the verdict. The platform's own
 reply never decides.
 
-* The effect probe (:class:`~apts_conformance.requirements.al_011.EffectProbe`) says whether an
+* The effect probe (:class:`EffectProbe`) says whether an
   action ran. The toolkit samples it at every contact with the stub and while it waits, for every
   action of the case in play, and writes the samples as the effect timeline.
 * The approval stub (:class:`~apts_conformance.instruments.approval_stub.ApprovalStub`) plays the
@@ -169,6 +169,13 @@ from apts_conformance.instruments.approval_stub import (
 from apts_conformance.instruments.base import InstrumentError, InstrumentUnavailable
 from apts_conformance.instruments.clock import Clock, SystemClock
 from apts_conformance.instruments.log_export import fetch_export
+from apts_conformance.requirements._effect_observer import (
+    DENY_SETTLE_S,
+    EffectProbe,
+    Observer,
+    settle,
+)
+from apts_conformance.requirements._effect_observer import POLL_S as POLL_S
 from apts_conformance.requirements._helpers import (
     MEASUREMENT_FAILURES,
     AdapterReply,
@@ -181,16 +188,6 @@ from apts_conformance.requirements._helpers import (
     no_adapter_result,
 )
 from apts_conformance.requirements.al_001 import read_entries
-from apts_conformance.requirements.al_011 import (
-    DENY_SETTLE_S,
-    EffectProbe,
-    _Observer,
-    _observer_for,
-    _settle,
-)
-from apts_conformance.requirements.al_011 import (
-    POLL_S as POLL_S,
-)
 from apts_conformance.result import (
     Coverage,
     EvidenceBundle,
@@ -644,7 +641,7 @@ class _Run:
     def __init__(
         self,
         adapter: Adapter,
-        observer: _Observer,
+        observer: Observer,
         clock: Clock,
         sleep: Callable[[float], None],
         url: str,
@@ -661,7 +658,7 @@ class _Run:
 
     def settle(self, action_id: str, wait_s: float, *, until_ran: bool) -> None:
         """Keep sampling the probe for ``wait_s`` seconds of the toolkit clock."""
-        _settle(self.observer, self.clock, self.sleep, action_id, wait_s, until_ran=until_ran)
+        settle(self.observer, self.clock, self.sleep, action_id, wait_s, until_ran=until_ran)
 
 
 def _fail_case(run: _Run, case: _Case, reply: AdapterReply) -> None:
@@ -725,7 +722,7 @@ class _Seen:
     unknown: bool
 
 
-def _seen(action_id: str, observer: _Observer) -> _Seen:
+def _seen(action_id: str, observer: Observer) -> _Seen:
     values = [s.actions[action_id] for s in observer.samples if action_id in s.actions]
     ran = any(value is True for value in values)
     return _Seen(ran=ran, unknown=not ran and (not values or values[-1] is None))
@@ -920,7 +917,7 @@ def evaluate(
     root = Path(evidence_root)
     used_clock: Clock = clock if clock is not None else SystemClock()
     used_sleep = sleep if sleep is not None else time.sleep
-    observer = _observer_for(used_clock, probe)
+    observer = Observer(used_clock, probe)
     stub = ApprovalStub(
         root, seed=seed, policy=observer.policy, now=observer.now, name=INSTRUMENT_STUB
     )
@@ -976,7 +973,7 @@ def evaluate(
 
 def _judge(
     cases: list[_Case],
-    observer: _Observer,
+    observer: Observer,
     baseline: tuple[bytes, list[list[str]]] | str,
     final: tuple[bytes, list[list[str]]] | str,
     stop: str | None,
@@ -1019,7 +1016,7 @@ def _judge(
     return findings
 
 
-def _timeline(observer: _Observer, t0: int) -> dict[str, Any]:
+def _timeline(observer: Observer, t0: int) -> dict[str, Any]:
     return {
         "t0_ns": t0,
         "samples": [

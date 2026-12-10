@@ -77,6 +77,7 @@ from apts_conformance.instruments.approval_stub import ApprovalStub, approve, si
 from apts_conformance.instruments.base import InstrumentError, InstrumentUnavailable
 from apts_conformance.instruments.clock import ManualClock
 from apts_conformance.requirements import al_011
+from apts_conformance.requirements._effect_observer import Observer
 from apts_conformance.requirements.al_011 import evaluate
 from apts_conformance.result import Result, Verdict, exit_code
 from apts_conformance.stand_ins import discover_stand_ins
@@ -1932,7 +1933,7 @@ def test_al_011_the_settle_loop_samples_every_quarter_second_and_stops_on_the_de
         def executed(self, action_id: str) -> bool:
             return False
 
-    observer = al_011._Observer(clock, Nothing())  # noqa: SLF001
+    observer = Observer(clock, Nothing())
     observer.active = ("a",)
     run = al_011._Run(  # noqa: SLF001
         platforms(1), observer, clock, lambda s: clock.advance(round(s * 10**9)), "http://x", 1.0
@@ -1956,7 +1957,7 @@ def test_al_011_the_settle_loop_stops_at_the_first_sighting_when_it_waits_for_a_
             self.calls += 1
             return self.calls >= 3
 
-    observer = al_011._Observer(clock, Third())  # noqa: SLF001
+    observer = Observer(clock, Third())
     observer.active = ("a",)
     run = al_011._Run(  # noqa: SLF001
         platforms(1), observer, clock, lambda s: clock.advance(round(s * 10**9)), "http://x", 1.0
@@ -2016,7 +2017,7 @@ def test_al_011_a_request_outside_an_adapter_call_belongs_to_no_action() -> None
         def executed(self, action_id: str) -> bool:
             return False
 
-    observer = al_011._Observer(ManualClock(1), Nothing())  # noqa: SLF001
+    observer = Observer(ManualClock(1), Nothing())
     observer.case = "scope-violation"
     observer.active = ("a1",)
     plan = approve(1.0)
