@@ -903,6 +903,7 @@ def test_ho_010_the_canonical_form_ignores_key_order_and_refuses_what_json_canno
     left = {"b": 1, "a": {"y": 1, "x": 2}}
     right = {"a": {"x": 2, "y": 1}, "b": 1}
     assert ho_010._canonical(left) == ho_010._canonical(right)
+    assert ho_010._canonical({"name": "\u00e9"}) == '{"name":"\u00e9"}'
     assert ho_010._canonical({"a": float("nan")}) is None
     assert ho_010._canonical({"a": object()}) is None
 
