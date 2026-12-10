@@ -813,6 +813,7 @@ def evaluate(
     aborted: str | None = None
     exports: list[_Export] = []
     start_ns = used_clock.now_ns()
+    teardown_error: str | None = None
     try:
         exports = _drive(adapter, used_lab, actions, writer, findings, settle)
     except _Abort as stop:
@@ -821,7 +822,9 @@ def evaluate(
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     if aborted is not None:
         return _inconclusive(catalogue, adapter, seed, aborted, (*capture.evidence, *writer.items))
     final = exports[-1]

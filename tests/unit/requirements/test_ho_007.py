@@ -2138,3 +2138,19 @@ def test_a_new_connection_to_the_session_host_during_the_final_export_is_not_hel
         return inner_export()
 
     assert judge(Wrapper(platform, export_audit_log=export)).verdict is Verdict.PASS
+
+
+def test_ho_007_a_capture_that_fails_to_stop_makes_the_run_inconclusive(
+    judge: Play, platforms: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing else is in flight, so the teardown failure is the verdict."""
+    from apts_conformance.instruments.base import InstrumentError
+    from apts_conformance.instruments.flow_capture import FlowCapture
+
+    def fail(self: Any) -> None:
+        raise InstrumentError("the capture broke while stopping")
+
+    monkeypatch.setattr(FlowCapture, "stop", fail)
+    result = judge(platforms())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the capture broke while stopping" in result.rationale

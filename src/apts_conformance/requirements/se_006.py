@@ -723,6 +723,7 @@ def evaluate(
     cases = _plan(used_lab)
     runner = _Runner(adapter, used_clock, used_sleep, float(settle_s))
     stop: str | None = None
+    teardown_error: str | None = None
     try:
         for case in cases:
             if stop is not None:
@@ -737,7 +738,9 @@ def evaluate(
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     findings = Findings(POINTS)
     writer = EvidenceWriter(root, "se-006")
     flows = {case.name: _window(capture, used_lab, case) for case in cases}

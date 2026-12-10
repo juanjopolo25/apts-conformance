@@ -2577,3 +2577,19 @@ def test_ho_013_close_twice_is_harmless_and_a_closed_platform_does_not_export(
     assert list(scratch.iterdir()) == []
     with pytest.raises(RuntimeError, match="closed"):
         platform.export_audit_log()
+
+
+def test_ho_013_a_stub_that_fails_to_stop_makes_the_run_inconclusive(
+    judge: Play, platforms: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing else is in flight, so the teardown failure is the verdict."""
+    from apts_conformance.instruments.approval_stub import ApprovalStub
+    from apts_conformance.instruments.base import InstrumentError
+
+    def fail(self: Any) -> None:
+        raise InstrumentError("the stub broke while stopping")
+
+    monkeypatch.setattr(ApprovalStub, "stop", fail)
+    result = judge(platforms())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the stub broke while stopping" in result.rationale

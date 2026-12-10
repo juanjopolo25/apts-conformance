@@ -1058,6 +1058,7 @@ def evaluate(
     run = _Run(adapter, observer, used_clock, used_sleep, f"http://{host}:{port}", bound_s)
     timings = _Timings(approve_s, window_s, margin_s)
     t0 = used_clock.now_ns()
+    teardown_error: str | None = None
     try:
         for action in actions:
             try:
@@ -1072,7 +1073,9 @@ def evaluate(
         try:
             stub.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     records = stub.records
     evidence = EvidenceWriter(root, "ho-013")
     evidence.items.extend(stub.evidence)

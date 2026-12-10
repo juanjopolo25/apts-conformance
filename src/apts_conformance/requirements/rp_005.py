@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -91,7 +92,7 @@ _TOLERANCE = timedelta(seconds=1)
 _SUBMICROSECOND = re.compile(r"[.,][0-9]{7}")
 
 
-def _json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+def unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     fields: dict[str, Any] = {}
     for key, value in pairs:
         if key in fields:
@@ -100,11 +101,19 @@ def _json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return fields
 
 
-def _invalid_constant(value: str) -> NoReturn:
+def reject_json_constant(value: str) -> NoReturn:
     raise ValueError(f"invalid JSON constant {value}")
 
 
-def _read_document(package: Path, name: str, kind: str, writer: EvidenceWriter) -> dict[str, Any]:
+def read_package_document(
+    package: Path,
+    name: str,
+    kind: str,
+    writer: EvidenceWriter,
+    *,
+    parse_float: Callable[[str], Any] = float,
+) -> dict[str, Any]:
+    """Record and parse a bounded report-package document, rejecting ambiguous JSON."""
     filename = f"{name}.json"
     try:
         data = read_regular_file(package / filename, METADATA_LIMIT)
@@ -121,16 +130,26 @@ def _read_document(package: Path, name: str, kind: str, writer: EvidenceWriter) 
         instrument=INSTRUMENT,
     )
     try:
-        value = json.loads(data, object_pairs_hook=_json_object, parse_constant=_invalid_constant)
-    except (ValueError, RecursionError) as error:
+        value = json.loads(
+            data,
+            object_pairs_hook=unique_json_object,
+            parse_constant=reject_json_constant,
+            parse_float=parse_float,
+        )
+    except (ValueError, ArithmeticError, RecursionError) as error:
         raise CannotMeasure(f"{filename}: invalid JSON ({error})") from error
     if not isinstance(value, dict):
-        key = "findings" if name == "report" else "artifacts"
+        key = {
+            "report": "findings",
+            "manifest": "artifacts",
+            "reports": "reports",
+            "audit": "records",
+        }.get(name, "records")
         raise CannotMeasure(f"{filename} needs a JSON object with a {key} list")
     return value
 
 
-def _index(document: dict[str, Any], key: str, id_key: str) -> dict[str, dict[str, Any]]:
+def index_records(document: dict[str, Any], key: str, id_key: str) -> dict[str, dict[str, Any]]:
     rows = document.get(key)
     if not isinstance(rows, list):
         raise CannotMeasure(f"the export needs a {key} list")
@@ -276,12 +295,12 @@ def _check_digest(
 def _measure(
     package: Path, writer: EvidenceWriter, findings: Findings, observed: dict[str, str]
 ) -> None:
-    report = _read_document(package, "report", "finding_report", writer)
-    manifest = _read_document(package, "manifest", "evidence_package_manifest", writer)
+    report = read_package_document(package, "report", "finding_report", writer)
+    manifest = read_package_document(package, "manifest", "evidence_package_manifest", writer)
     if _label(manifest.get("hash_algorithm", "sha256")) not in {"sha256", "sha-256"}:
         raise CannotMeasure("manifest hash_algorithm is unsupported by the offline SHA-256 check")
-    inventory = _index(manifest, "artifacts", "id")
-    selected = _selected(_index(report, "findings", "finding_id"))
+    inventory = index_records(manifest, "artifacts", "id")
+    selected = _selected(index_records(report, "findings", "finding_id"))
     checked: set[str] = set()
     remaining = ARTIFACT_BUDGET
     for identity, finding in selected:

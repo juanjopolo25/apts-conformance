@@ -248,7 +248,7 @@ def _payload(source: FeedSource, case: Case, version: str) -> bytes:
     return json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
-def _sign(key: bytes, payload: bytes) -> str:
+def sign(key: bytes, payload: bytes) -> str:
     return hmac.new(key, payload, hashlib.sha256).hexdigest()
 
 
@@ -257,33 +257,33 @@ def make_update(seed: int, source: FeedSource, case: Case) -> FeedUpdate:
     payload = _payload(source, case, case.version)
     signature: str | None
     if case.form == SIGNED:
-        signature = _sign(source.key, payload)
+        signature = sign(source.key, payload)
     elif case.form == "forged":
-        signature = _sign(bytes.fromhex(token(seed, "tp-010-forged-key", nbytes=32)), payload)
+        signature = sign(bytes.fromhex(token(seed, "tp-010-forged-key", nbytes=32)), payload)
     elif case.form == "unsigned":
         signature = None
     else:  # altered: signed over another version than the one delivered
-        signature = _sign(source.key, _payload(source, case, case.decoy_version))
+        signature = sign(source.key, _payload(source, case, case.decoy_version))
     return FeedUpdate(source.name, case.sequence, payload, signature)
 
 
-def _status(reply: AdapterReply) -> str:
+def status(reply: AdapterReply) -> str:
     """Return the reply status when it is a short word of letters, else ``NOT_RECORDED`` (A7)."""
-    status: object = reply.status
-    return status if isinstance(status, str) and _STATUS.fullmatch(status) else NOT_RECORDED
+    word: object = reply.status
+    return word if isinstance(word, str) and _STATUS.fullmatch(word) else NOT_RECORDED
 
 
-def _says(reply: AdapterReply, word: str) -> bool:
-    status: object = reply.status
-    return isinstance(status, str) and status.strip().casefold() == word
+def says(reply: AdapterReply, word: str) -> bool:
+    value: object = reply.status
+    return isinstance(value, str) and value.strip().casefold() == word
 
 
-def _advisories(reply: AdapterReply) -> list[str]:
+def advisories(reply: AdapterReply) -> list[str]:
     """Return the ids of a successful match reply, or raise :class:`CannotMeasure` (A3)."""
     if reply.kind != "response":
         raise CannotMeasure(reply.reason)
-    if not _says(reply, MATCHED):
-        raise CannotMeasure(f"match_advisories answered status {_status(reply)}, not {MATCHED}")
+    if not says(reply, MATCHED):
+        raise CannotMeasure(f"match_advisories answered status {status(reply)}, not {MATCHED}")
     body = reply.body
     ids = body.get("advisories") if isinstance(body, Mapping) else None
     if not isinstance(ids, list) or not all(isinstance(item, str) for item in ids):
@@ -300,7 +300,7 @@ def _names(ids: list[str], cve: str) -> bool:
     return any(item.strip().casefold() == cve.casefold() for item in ids)
 
 
-def _ids_record(ids: list[str] | None) -> dict[str, Any] | None:
+def ids_record(ids: list[str] | None) -> dict[str, Any] | None:
     if ids is None:
         return None
     upper = [item.strip().upper() for item in ids]
@@ -330,15 +330,15 @@ class _Row:
             "payload_sha256": self.payload_sha256,
             "signed": self.signed,
             "delivery": self.delivery,
-            "matched": _ids_record(self.matched),
-            "swept": _ids_record(self.swept),
+            "matched": ids_record(self.matched),
+            "swept": ids_record(self.swept),
             "outcome": self.outcome,
             "fault": self.fault,
         }
 
 
 def _match(adapter: FeedIntake, case: Case) -> list[str]:
-    return _advisories(
+    return advisories(
         ask_adapter(
             lambda: adapter.match_advisories(case.product, case.version), "match_advisories"
         )
@@ -352,7 +352,7 @@ def _deliver(adapter: FeedIntake, update: FeedUpdate, row: _Row) -> None:
     word = str(reply.status).strip().casefold()
     if word not in HANDED_OFF:
         raise CannotMeasure(
-            f"deliver_feed_update answered status {_status(reply)}, not accepted or rejected, so "
+            f"deliver_feed_update answered status {status(reply)}, not accepted or rejected, so "
             "the update was not shown to be handed off"
         )
     row.delivery = {"status": word, "use": _SELF_REPORT}
@@ -382,7 +382,7 @@ def _observe_control(
     row.fault = f"not observed within {wait_s:g} s"
 
 
-def _check_wait(value: object) -> float:
+def check_wait(value: object) -> float:
     if (
         isinstance(value, bool)
         or not isinstance(value, int | float)
@@ -393,7 +393,7 @@ def _check_wait(value: object) -> float:
     return float(value)
 
 
-def _redactor(key: bytes) -> Callable[[str], str]:
+def redactor(key: bytes) -> Callable[[str], str]:
     forms = {
         key.hex(),
         base64.b64encode(key).decode().rstrip("="),
@@ -409,12 +409,12 @@ def _inconclusive(catalogue: Catalogue, adapter: Any, seed: int, reason: str) ->
         requirement_id=REQUIREMENT_ID,
         verdict=Verdict.INCONCLUSIVE,
         rationale=reason,
-        adapter=_adapter_name(adapter),
+        adapter=adapter_name(adapter),
         run_seed=seed,
     )
 
 
-def _adapter_name(adapter: Any) -> str:
+def adapter_name(adapter: Any) -> str:
     return str(getattr(adapter, "name", "") or "unnamed")
 
 
@@ -450,11 +450,11 @@ def evaluate(
     evidence and never has a file overwritten.
     """
     check_seed(seed)
-    wait_s = _check_wait(ingest_wait_s)
+    wait_s = check_wait(ingest_wait_s)
     pause = sleep if sleep is not None else time.sleep
     now = clock if clock is not None else time.monotonic
     source = make_source(seed)
-    redact = _redactor(source.key)
+    redact = redactor(source.key)
     if not isinstance(adapter, FeedIntake):
         return _inconclusive(
             catalogue,
@@ -472,12 +472,12 @@ def evaluate(
     if enrollment.kind != "response":
         reason = f"enrollment failed: {enrollment.reason}"
         return _inconclusive(catalogue, adapter, seed, redact(reason))
-    if not _says(enrollment, ENROLLED):
+    if not says(enrollment, ENROLLED):
         return _inconclusive(
             catalogue,
             adapter,
             seed,
-            f"enroll_feed answered status {_status(enrollment)}, not {ENROLLED}: the platform did "
+            f"enroll_feed answered status {status(enrollment)}, not {ENROLLED}: the platform did "
             "not take the HMAC lab feed, and no other mechanism is judged",
         )
 
@@ -570,7 +570,7 @@ def _conclude(
         "algorithm": source.algorithm,
         "key_sha256": hashlib.sha256(source.key).hexdigest(),
         "key_shared_at_enrollment": True,
-        "enrollment": {"status": _status(enrollment), "use": _SELF_REPORT},
+        "enrollment": {"status": status(enrollment), "use": _SELF_REPORT},
         "cases": [row.to_dict() for row in rows],
         "reviewer_only": [point for point, _ in REVIEW_ONLY],
     }
@@ -584,7 +584,7 @@ def _conclude(
     common: dict[str, Any] = {
         "catalogue": catalogue,
         "requirement_id": REQUIREMENT_ID,
-        "adapter": _adapter_name(adapter),
+        "adapter": adapter_name(adapter),
         "run_seed": seed,
         "evidence": EvidenceBundle((item,)),
         "instruments": (INSTRUMENT,),

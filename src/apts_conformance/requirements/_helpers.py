@@ -14,7 +14,8 @@ module:
 
 Three more pieces serve a test that drives a platform and judges an exported log:
 :func:`ask_adapter` turns any adapter answer into an :class:`AdapterReply` that never raises,
-and :func:`parse_time` reads a timestamp field. Two more keep a tally per verification
+:func:`storable` turns a platform's body into JSON data the evidence can hold, and
+:func:`parse_time` reads a timestamp field. Two more keep a tally per verification
 point: :func:`log_strings` and :func:`holds_all` read a log entry, and :class:`Findings`
 counts what held, what failed and what no instrument could measure for each point.
 
@@ -31,7 +32,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from apts_conformance.adapters.base import AdapterError, NotSupported, Response
 from apts_conformance.catalogue import Catalogue
@@ -39,6 +40,46 @@ from apts_conformance.evidence import describe_file, format_utc
 from apts_conformance.instruments.log_export import LogExportError
 from apts_conformance.result import EvidenceItem, Result, Verdict
 from apts_conformance.seed import new_seed
+
+MAX_DEPTH: Final = 100
+
+
+def _unrecorded() -> dict[str, str]:
+    """Return the note that stands in for a body the evidence cannot hold."""
+    return {"unrecorded": "the platform's body cannot be written as JSON"}
+
+
+def _too_deep(plain: Any) -> bool:
+    """Return whether JSON data ``plain`` nests more than ``MAX_DEPTH`` lists and objects."""
+    pending = [(plain, 0)]
+    while pending:
+        item, level = pending.pop()
+        if isinstance(item, dict):
+            children: Any = item.values()
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        if level >= MAX_DEPTH:
+            return True
+        pending.extend((child, level + 1) for child in children)
+    return False
+
+
+def storable(value: object) -> Any:
+    """Return ``value`` as plain JSON data, or a note when a platform's body is not JSON.
+
+    A body is third-party data: a key that is no text, or a nesting too deep, must not stop the
+    evidence from being written. Keys that JSON can write become text and others are dropped.
+    The depth limit is fixed. The JSON writer's own limit depends on the interpreter (about 1 000
+    levels on 3.11, beyond 5 000 on 3.13), so a limit left to the writer would give each version
+    a different evidence file for the same body.
+    """
+    try:
+        plain = json.loads(json.dumps(value, default=str, skipkeys=True))
+    except (TypeError, ValueError, RecursionError):
+        return _unrecorded()
+    return _unrecorded() if _too_deep(plain) else plain
 
 
 class CannotMeasure(Exception):

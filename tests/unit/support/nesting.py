@@ -30,3 +30,11 @@ def value(depth: int) -> dict[str, Any]:
         node["a"] = {}
         node = node["a"]
     return root
+
+
+def lists(depth: int) -> Any:
+    """Return ``depth`` lists, one inside the other, built without recursion."""
+    root: Any = []
+    for _ in range(depth - 1):
+        root = [root]
+    return root
