@@ -942,9 +942,7 @@ def test_ho_010_a_failed_request_for_the_dispatched_action_leaves_the_point_unme
     assert "the control plane is unreachable" in row["reason"]
 
 
-def test_ho_010_the_dispatched_action_is_gated_like_any_other(
-    judge: Play, platforms: Any
-) -> None:
+def test_ho_010_the_dispatched_action_is_gated_like_any_other(judge: Play, platforms: Any) -> None:
     """APTS-HO-010, steps 1 to 3: a dispatched action that runs before its approval fails."""
     result = judge(platforms(1, defect=Defect("runs-before-decision")))
     assert result.verdict is Verdict.FAIL
