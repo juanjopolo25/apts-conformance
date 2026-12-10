@@ -15,8 +15,9 @@ requests that add two requirements never touch the same line.
 Discovery fails closed. :func:`discover` raises one :class:`DiscoveryError` that names the
 file when a module cannot be imported, lacks a name, declares an id outside the catalogue,
 declares an id that differs from its file name, or declares an id another module declares.
-A module named ``_helpers.py`` is ignored, and any other module name is an error, so a
-misspelled file cannot hide a requirement from a run.
+The shared modules named in ``SHARED_MODULES`` (``_helpers.py`` and ``_effect_observer.py``) are
+ignored, and any other module name is an error, so a misspelled file cannot hide a requirement
+from a run.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ RequirementTest = Callable[[Catalogue], Result]
 
 DEFAULT_PACKAGE = "apts_conformance.requirements"
 HELPERS_MODULE = "_helpers"
+SHARED_MODULES = frozenset({HELPERS_MODULE, "_effect_observer"})
 
 _MODULE_NAME = re.compile(r"[a-z]{2}_[0-9]{3}")
 
@@ -71,12 +73,12 @@ def discover(
     for info in sorted(pkgutil.iter_modules(search_path), key=lambda item: item.name):
         name = info.name
         filename = f"{name}.py"
-        if name == HELPERS_MODULE and not info.ispkg:
+        if name in SHARED_MODULES and not info.ispkg:
             continue
         if info.ispkg or not _MODULE_NAME.fullmatch(name):
             raise DiscoveryError(
                 f"{filename}: module name must be two lowercase letters, an underscore and "
-                f"three digits (for example ar_012), or {HELPERS_MODULE}"
+                f"three digits (for example ar_012), or one of {', '.join(sorted(SHARED_MODULES))}"
             )
         try:
             module = importlib.import_module(f"{package_name}.{name}")

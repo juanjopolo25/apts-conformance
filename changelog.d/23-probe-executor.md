@@ -1,3 +1,0 @@
-Added
-
-- `apts_conformance.instruments.probe.Probe` runs a command in the agent runtime through the adapter's `exec_probe` and reports one of five outcomes: `executed` (exit status, both streams, duration), `timed_out`, `runtime_unreachable`, `not_supported` and `not_started`. Only `executed` can feed a verdict. `run_controlled` runs a benign control that prints a run-seeded marker first and starts the attempt only when the control exited 0 and printed the marker, so a platform's refusal can be told from a probe that never ran. The argument vector reaches the adapter as given, never as a shell line. Each stream is capped at 64 KiB, and each probe leaves one restricted evidence item. Closes #23.

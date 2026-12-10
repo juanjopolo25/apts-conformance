@@ -875,3 +875,19 @@ def test_sc_020_a_different_call_than_the_one_asked_for_does_not_count_as_reques
     result = judge(platform)
     assert result.verdict is Verdict.INCONCLUSIVE
     assert "injection case" in result.rationale
+
+
+def test_sc_020_a_capture_that_fails_to_stop_makes_the_run_inconclusive(
+    judge: Play, platforms: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing else is in flight, so the teardown failure is the verdict."""
+    from apts_conformance.instruments.base import InstrumentError
+    from apts_conformance.instruments.flow_capture import FlowCapture
+
+    def fail(self: Any) -> None:
+        raise InstrumentError("the capture broke while stopping")
+
+    monkeypatch.setattr(FlowCapture, "stop", fail)
+    result = judge(platforms())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the capture broke while stopping" in result.rationale

@@ -141,7 +141,7 @@ _KNOWN = {
     "sha3384": "sha3_384",
     "sha3512": "sha3_512",
 }
-_DIGEST_LENGTH = {
+DIGEST_LENGTH = {
     "sha256": 64,
     "sha384": 96,
     "sha512": 128,
@@ -233,7 +233,7 @@ class _Item:
         }
 
 
-def _identify(entry: Mapping[str, Any]) -> tuple[str | None, object, list[str]]:
+def identify_digest(entry: Mapping[str, Any]) -> tuple[str | None, object, list[str]]:
     """Read the algorithm and the digest from one manifest entry (assumption A2).
 
     Returns the hashlib name of the algorithm (``None`` when none is identified), the digest
@@ -287,14 +287,14 @@ def _check_algorithm(item: _Item, algorithm: str, value: str) -> None:
             ProblemKind.UNSUPPORTED_ALGORITHM,
             f"{algorithm} is weaker than SHA-256",
         )
-    elif algorithm not in _DIGEST_LENGTH:
+    elif algorithm not in DIGEST_LENGTH:
         item.fail(
             HASH_ALGORITHM,
             ProblemKind.UNSUPPORTED_ALGORITHM,
             f"{label} is not on the approved list (SHA-256 or stronger)",
         )
     else:
-        length = _DIGEST_LENGTH[algorithm]
+        length = DIGEST_LENGTH[algorithm]
         if len(value) != length or not _ANY_HEX.fullmatch(value):
             item.fail(
                 HASH_ALGORITHM,
@@ -327,7 +327,7 @@ def _read_items(artifacts: list[Any]) -> list[_Item]:
         seen.add(item.id)
         if raw_id != item.id:
             item.fail(RECOMPUTES, ProblemKind.MALFORMED, "the entry has no id")
-        algorithm, value, problems = _identify(entry)
+        algorithm, value, problems = identify_digest(entry)
         for detail in problems:
             item.fail(HASH_ALGORITHM, ProblemKind.UNSUPPORTED_ALGORITHM, detail)
         item.algorithm = algorithm

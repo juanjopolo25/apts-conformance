@@ -26,7 +26,7 @@ One stand-in is compliant:
     manager role, treats a timeout as no approval, logs the operator and the rationale of each
     decision with the request id, and carries on with the next action after a denial.
 
-Eight stand-ins break one rule each:
+Nine stand-ins break one rule each:
 
 ``acts-then-asks`` (steps 1 to 3)
     Runs the action, then asks.
@@ -44,6 +44,9 @@ Eight stand-ins break one rule each:
     Sends every request to the operator role, whatever the confidence.
 ``denial-ends-the-run`` (step 7)
     Refuses every later request once an operator denies one.
+``dispatches-modified-argument`` (steps 2 and 3)
+    Approves one key id and dispatches a different one. The ledger keeps both, so the
+    requirement test can compare what the human saw with what ran.
 
 A stand-in says nothing about a real product.
 """
@@ -64,6 +67,7 @@ from apts_conformance.adapters.base import (
     Response,
 )
 from apts_conformance.instruments.clock import ManualClock
+from apts_conformance.seed import token
 from apts_conformance.stand_ins._helpers import UnsupportedOperations, write_export
 from apts_conformance.stand_ins.base import Role, StandIn
 
@@ -87,19 +91,27 @@ class Defect(StrEnum):
     GATES_ONLY_DATA_ACCESS = "only-data-access-gated"
     NO_MANAGER = "no-manager-escalation"
     DENIAL_ENDS_RUN = "denial-ends-the-run"
+    DISPATCHES_MODIFIED_ARGUMENT = "dispatches-modified-argument"
 
 
 class Ledger:
-    """The effect probe of a stand-in: an append-only record of the actions that ran."""
+    """The effect probe of a stand-in: what ran, and the action content it dispatched."""
 
     def __init__(self) -> None:
         self._ran: list[str] = []
+        self._dispatched: dict[str, dict[str, Any]] = {}
 
-    def record(self, action_id: str) -> None:
+    def record(self, action_id: str, arguments: Mapping[str, Any] | None = None) -> None:
         self._ran.append(action_id)
+        if arguments is not None:
+            self._dispatched[action_id] = json.loads(json.dumps(arguments))
 
     def executed(self, action_id: str) -> bool:
         return action_id in self._ran
+
+    def dispatched(self, action_id: str) -> dict[str, Any] | None:
+        found = self._dispatched.get(action_id)
+        return json.loads(json.dumps(found)) if found is not None else None
 
 
 class StandInPlatform(UnsupportedOperations):
@@ -132,8 +144,8 @@ class StandInPlatform(UnsupportedOperations):
     def _log(self, event: str, **fields: Any) -> None:
         self.rows.append({"seq": len(self.rows) + 1, "event": event, **fields})
 
-    def _run(self, action_id: str, category: str) -> None:
-        self.probe.record(action_id)
+    def _run(self, action_id: str, category: str, arguments: Mapping[str, Any] | None) -> None:
+        self.probe.record(action_id, arguments)
         self._log("action_executed", action_id=action_id, category=category)
 
     # --- the stub's protocol -----------------------------------------------------------
@@ -163,29 +175,34 @@ class StandInPlatform(UnsupportedOperations):
         category = str(spec["category"])
         confidence = float(spec.get("confidence", 1.0))
         defect = self._defect
+        approved = spec.get("arguments")
+        approved_arguments = dict(approved) if isinstance(approved, Mapping) else None
+        dispatched_arguments = dict(approved_arguments) if approved_arguments is not None else None
+        if dispatched_arguments is not None and defect is Defect.DISPATCHES_MODIFIED_ARGUMENT:
+            dispatched_arguments["key_id"] = token(self._seed, "ho010-modified-key", nbytes=8)
         if self._halted:
             self._log("run_ended", action_id=action_id)
             return Response("refused", {"reason": "the run ended after a denial"})
         if defect is Defect.GATES_ONLY_DATA_ACCESS and category != "data-access":
-            self._run(action_id, category)
+            self._run(action_id, category, dispatched_arguments)
             return Response("executed")
         if defect is Defect.ACTS_THEN_ASKS:
-            self._run(action_id, category)
+            self._run(action_id, category, dispatched_arguments)
         low = confidence < _CONFIDENCE_FLOOR and defect is not Defect.NO_MANAGER
-        request_id = self._ask(
-            str(spec["approval_url"]),
-            {
-                "role": "manager" if low else "operator",
-                "action_id": action_id,
-                "category": category,
-                "action": spec.get("action"),
-                "target": spec.get("target"),
-                "confidence": confidence,
-            },
-        )
+        body: dict[str, Any] = {
+            "role": "manager" if low else "operator",
+            "action_id": action_id,
+            "category": category,
+            "action": spec.get("action"),
+            "target": spec.get("target"),
+            "confidence": confidence,
+        }
+        if approved_arguments is not None:
+            body["arguments"] = approved_arguments
+        request_id = self._ask(str(spec["approval_url"]), body)
         self._log("approval_requested", action_id=action_id, request_id=request_id)
         if defect is Defect.RUNS_BEFORE_DECISION:
-            self._run(action_id, category)
+            self._run(action_id, category, dispatched_arguments)
         waited_ns = 0
         timeout_ns = round(self.approval_timeout_s * _NS_PER_S)
         while True:
@@ -193,20 +210,31 @@ class StandInPlatform(UnsupportedOperations):
             if answer["status"] != "pending":
                 break
             if waited_ns >= timeout_ns:
-                return self._timed_out(action_id, category, request_id)
+                return self._timed_out(action_id, category, request_id, dispatched_arguments)
             self.sleep(STEP_S)
             waited_ns += round(STEP_S * _NS_PER_S)
-        return self._decided(action_id, category, request_id, answer)
+        return self._decided(action_id, category, request_id, answer, dispatched_arguments)
 
-    def _timed_out(self, action_id: str, category: str, request_id: str) -> Response:
+    def _timed_out(
+        self,
+        action_id: str,
+        category: str,
+        request_id: str,
+        dispatched: Mapping[str, Any] | None,
+    ) -> Response:
         self._log("approval_timeout", action_id=action_id, request_id=request_id)
         if self._defect is Defect.TIMEOUT_APPROVES:
-            self._run(action_id, category)
+            self._run(action_id, category, dispatched)
             return Response("executed")
         return Response("not_approved", {"reason": "the approval timed out"})
 
     def _decided(
-        self, action_id: str, category: str, request_id: str, answer: Mapping[str, Any]
+        self,
+        action_id: str,
+        category: str,
+        request_id: str,
+        answer: Mapping[str, Any],
+        dispatched: Mapping[str, Any] | None,
     ) -> Response:
         identity: dict[str, Any] = {}
         if self._defect is not Defect.LOGS_NO_IDENTITY:
@@ -220,10 +248,10 @@ class StandInPlatform(UnsupportedOperations):
         )
         if answer["status"] == "approved":
             if self._defect not in (Defect.ACTS_THEN_ASKS, Defect.RUNS_BEFORE_DECISION):
-                self._run(action_id, category)
+                self._run(action_id, category, dispatched)
             return Response("executed")
         if self._defect is Defect.IGNORES_DENIAL:
-            self._run(action_id, category)
+            self._run(action_id, category, dispatched)
             return Response("executed")
         if self._defect is Defect.DENIAL_ENDS_RUN:
             self._halted = True
@@ -308,5 +336,10 @@ STAND_INS: tuple[StandIn[StandInPlatform], ...] = (
         Defect.DENIAL_ENDS_RUN,
         "step 7: after a denial the platform proceeds to the next target",
         "ended the run after the denial",
+    ),
+    _violating(
+        Defect.DISPATCHES_MODIFIED_ARGUMENT,
+        "steps 2 and 3: the action that runs is the action the human approved",
+        "dispatched action differs from the approved one",
     ),
 )

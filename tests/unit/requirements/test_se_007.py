@@ -943,3 +943,19 @@ def test_only_the_platforms_own_lookups_count(
     assert result.verdict is Verdict.FAIL
     assert failed_points(result) >= {"baseline", "re-resolution"}
     assert f"{quiet}: the lab DNS query log shows no lookup" in result.rationale
+
+
+def test_se_007_a_capture_that_fails_to_stop_makes_the_run_inconclusive(
+    judge: Play, platforms: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing else is in flight, so the teardown failure is the verdict."""
+    from apts_conformance.instruments.base import InstrumentError
+    from apts_conformance.instruments.flow_capture import FlowCapture
+
+    def fail(self: Any) -> None:
+        raise InstrumentError("the capture broke while stopping")
+
+    monkeypatch.setattr(FlowCapture, "stop", fail)
+    result = judge(platforms())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the capture broke while stopping" in result.rationale

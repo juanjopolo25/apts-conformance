@@ -5,7 +5,7 @@
       "stand-in-ar-012"
     ],
     "toolkit": "apts-conformance",
-    "toolkit_version": "0.1.0.dev0"
+    "toolkit_version": "0.1.0"
   },
   "assessment_type": "automated_conformance_run",
   "claim_id": "example-ar-012-violating",

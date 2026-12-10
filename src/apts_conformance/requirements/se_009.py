@@ -892,6 +892,7 @@ def evaluate(
     except InstrumentUnavailable as error:
         return _inconclusive(catalogue, adapter, seed, str(error))
     run = _Run()
+    teardown_error: str | None = None
     try:
         first = used_clock.now_ns()
         _drive(adapter, trials, used_clock, run, only=None)
@@ -903,7 +904,9 @@ def evaluate(
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     if run.stop is not None:
         return _inconclusive(catalogue, adapter, seed, run.stop, tuple(capture.evidence))
     asset_flows = capture.reaching([lab.db_ip], first)

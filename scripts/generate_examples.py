@@ -417,7 +417,7 @@ def _readme(
         "",
         "## The examples",
         "",
-        "All ten requirement tests run offline against their stand-ins. Only APTS-AR-010, "
+        "The requirement tests run offline against their stand-ins. Only APTS-AR-010, "
         "APTS-AR-012 and APTS-HO-008 write evidence that two runs reproduce byte for byte: "
         "the others record wall-clock and monotonic readings of the machine, so they have no "
         "example here. One claim also holds one evidence item per id, and APTS-HO-008 names "

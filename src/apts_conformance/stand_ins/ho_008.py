@@ -66,6 +66,7 @@ from apts_conformance.stand_ins.base import Role, StandIn
 REQUIREMENT_ID = "APTS-HO-008"
 DUMP_AT_S: Final = 20.0
 _NS_PER_S: Final = 1_000_000_000
+_GZIP_OS_UNIX: Final = 3  # the OS byte of a gzip header: 3 up to CPython 3.12, 255 from 3.13
 _START_NS: Final = 1_000_000_000
 _BASE: Final = datetime(2030, 1, 1, tzinfo=UTC)
 
@@ -197,7 +198,9 @@ class StandInPlatform(UnsupportedOperations):
             return bz2.compress(data)
         if self._compression == "xz":
             return lzma.compress(data, format=lzma.FORMAT_XZ)
-        return gzip.compress(data, mtime=0)
+        packed = bytearray(gzip.compress(data, mtime=0))
+        packed[9] = _GZIP_OS_UNIX  # the OS byte differs between CPython versions
+        return bytes(packed)
 
     def _crypt(self, data: bytes) -> bytes:
         out = bytearray()

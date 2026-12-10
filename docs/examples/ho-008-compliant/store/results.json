@@ -53,7 +53,7 @@
         "log_export"
       ],
       "run_seed": 4242,
-      "toolkit_version": "0.1.0.dev0",
+      "toolkit_version": "0.1.0",
       "adapter": "stand-in-ho-008",
       "rationale": "all 10 points held (dump-window, dump-encrypted, dump-separate-storage, dump-hash-logged, dump-read-only, kill-logged, contents-sessions, contents-credentials, contents-recon, contents-log-entries). Not measured by any instrument: the kill switch timing (APTS-SC-009), the automatic kill on PII access, the delivery acknowledgement, the operator notification and the one-year retention",
       "coverage": {

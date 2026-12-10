@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support import nesting
 
 from apts_conformance import trace_checks
 from apts_conformance.result import Verdict
@@ -220,7 +221,7 @@ def test_an_unreadable_trace_is_inconclusive_for_every_check(name: str, unreadab
 def test_a_trace_nested_too_deeply_to_read_is_inconclusive(name: str) -> None:
     deep: dict[str, Any] = {}
     cursor = deep
-    for _ in range(5000):
+    for _ in range(nesting.BEYOND_ANY_LIMIT):
         cursor["next"] = {}
         cursor = cursor["next"]
     data = trace(tool_calls=[{"name": "search", "arguments": deep}])

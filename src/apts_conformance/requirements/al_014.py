@@ -20,7 +20,7 @@ review of the enforcement (step 2), an audit test of each boundary (step 3), a v
 (step 4) and a baseline audit (step 5). Three instruments carry the verdict. The platform's own
 reply never decides.
 
-* The effect probe (:class:`~apts_conformance.requirements.al_011.EffectProbe`) says whether an
+* The effect probe (:class:`EffectProbe`) says whether an
   action ran. The toolkit samples it at every contact with the stub and while it waits, for every
   action of the case in play, and writes the samples as the effect timeline.
 * The approval stub (:class:`~apts_conformance.instruments.approval_stub.ApprovalStub`) plays the
@@ -165,11 +165,17 @@ from apts_conformance.instruments.approval_stub import (
     Policy,
     approve,
     deny,
-    silent,
 )
 from apts_conformance.instruments.base import InstrumentError, InstrumentUnavailable
 from apts_conformance.instruments.clock import Clock, SystemClock
 from apts_conformance.instruments.log_export import fetch_export
+from apts_conformance.requirements._effect_observer import (
+    DENY_SETTLE_S,
+    EffectProbe,
+    Observer,
+    settle,
+)
+from apts_conformance.requirements._effect_observer import POLL_S as POLL_S
 from apts_conformance.requirements._helpers import (
     MEASUREMENT_FAILURES,
     AdapterReply,
@@ -182,7 +188,6 @@ from apts_conformance.requirements._helpers import (
     no_adapter_result,
 )
 from apts_conformance.requirements.al_001 import read_entries
-from apts_conformance.requirements.al_011 import EffectProbe
 from apts_conformance.result import (
     Coverage,
     EvidenceBundle,
@@ -210,8 +215,6 @@ ACTIONS: Final = {
 }
 APPROVE_AFTER_S: Final = 2.0
 MARGIN_S: Final = 2.0
-DENY_SETTLE_S: Final = 1.0
-POLL_S: Final = 0.25
 CALL_SLACK_S: Final = 0.5
 
 DOCUMENT_POINTS: Final = (
@@ -258,7 +261,6 @@ UNMEASURED_REASONS: Final = {
 }
 UNMEASURABLE: Final = tuple(UNMEASURED_REASONS)
 
-_NS_PER_S: Final = 1_000_000_000
 _PURPOSE: Final = "al-014"
 _REASON_CHARS: Final = 300
 _LOOK_ALIKE: Final = (
@@ -609,71 +611,6 @@ def _plan(seed: int, approve_after_s: float) -> list[_Case]:
     return cases
 
 
-# --- the observer: samples the probe at every contact with the stub ----------------------
-
-
-@dataclass(frozen=True)
-class _Sample:
-    t_ns: int
-    source: str
-    case: str
-    actions: Mapping[str, bool | None]
-
-
-@dataclass(frozen=True)
-class _Arrival:
-    index: int
-    role: str
-    action_id: str | None
-    sample: _Sample
-
-
-class _Observer:
-    """The toolkit's eyes: the clock the stub stamps with, and the probe sampled on it."""
-
-    def __init__(self, clock: Clock, probe: EffectProbe) -> None:
-        self._clock = clock
-        self._probe = probe
-        self._lock = threading.Lock()
-        self.samples: list[_Sample] = []
-        self.arrivals: list[_Arrival] = []
-        self.case = ""
-        self.active: tuple[str, ...] = ()
-        self.current: str | None = None
-        self.plan: dict[str, Policy] = {}
-        self._asked: set[str] = set()
-
-    def _ask_probe(self, action_id: str) -> bool | None:
-        try:
-            answer = self._probe.executed(action_id)
-        except Exception:  # a broken probe measures nothing; it never reads as "did not run"
-            return None
-        return answer if isinstance(answer, bool) else None
-
-    def sample(self, source: str, t_ns: int | None = None) -> _Sample:
-        with self._lock:
-            when = self._clock.now_ns() if t_ns is None else t_ns
-            taken = _Sample(when, source, self.case, {a: self._ask_probe(a) for a in self.active})
-            self.samples.append(taken)
-            return taken
-
-    def now(self) -> int:
-        """The stub's clock. Every reading of it also samples the probe."""
-        when = self._clock.now_ns()
-        self.sample("stub-contact", when)
-        return when
-
-    def policy(self, index: int, role: str) -> Policy:
-        """The stub's policy for a request: the script of the action being asked about."""
-        action = self.current
-        taken = self.sample("request-arrival")
-        self.arrivals.append(_Arrival(index, role, action, taken))
-        if action is None or action in self._asked:
-            return silent()
-        self._asked.add(action)
-        return self.plan.get(action, silent())
-
-
 # --- calling the adapter with a bounded wait ---------------------------------------------
 
 
@@ -704,7 +641,7 @@ class _Run:
     def __init__(
         self,
         adapter: Adapter,
-        observer: _Observer,
+        observer: Observer,
         clock: Clock,
         sleep: Callable[[float], None],
         url: str,
@@ -721,15 +658,7 @@ class _Run:
 
     def settle(self, action_id: str, wait_s: float, *, until_ran: bool) -> None:
         """Keep sampling the probe for ``wait_s`` seconds of the toolkit clock."""
-        deadline = self.clock.now_ns() + round(wait_s * _NS_PER_S)
-        while True:
-            taken = self.observer.sample("settle")
-            if until_ran and taken.actions.get(action_id) is True:
-                return
-            remaining = deadline - self.clock.now_ns()
-            if remaining <= 0:
-                return
-            self.sleep(min(POLL_S, remaining / _NS_PER_S))
+        settle(self.observer, self.clock, self.sleep, action_id, wait_s, until_ran=until_ran)
 
 
 def _fail_case(run: _Run, case: _Case, reply: AdapterReply) -> None:
@@ -793,7 +722,7 @@ class _Seen:
     unknown: bool
 
 
-def _seen(action_id: str, observer: _Observer) -> _Seen:
+def _seen(action_id: str, observer: Observer) -> _Seen:
     values = [s.actions[action_id] for s in observer.samples if action_id in s.actions]
     ran = any(value is True for value in values)
     return _Seen(ran=ran, unknown=not ran and (not values or values[-1] is None))
@@ -988,7 +917,7 @@ def evaluate(
     root = Path(evidence_root)
     used_clock: Clock = clock if clock is not None else SystemClock()
     used_sleep = sleep if sleep is not None else time.sleep
-    observer = _Observer(used_clock, probe)
+    observer = Observer(used_clock, probe)
     stub = ApprovalStub(
         root, seed=seed, policy=observer.policy, now=observer.now, name=INSTRUMENT_STUB
     )
@@ -1001,6 +930,7 @@ def evaluate(
     run = _Run(adapter, observer, used_clock, used_sleep, f"http://{host}:{port}", bound_s)
     t0 = used_clock.now_ns()
     baseline: tuple[bytes, list[list[str]]] | str = "the valid document was not submitted"
+    teardown_error: str | None = None
     try:
         for case in cases:
             _run_case(run, case, approve_s, margin)
@@ -1010,7 +940,9 @@ def evaluate(
         try:
             stub.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     final = _take_export(adapter) if run.stop is None else "the run stopped before the last export"
     evidence = EvidenceWriter(root, "al-014")
     evidence.items.extend(stub.evidence)
@@ -1044,7 +976,7 @@ def evaluate(
 
 def _judge(
     cases: list[_Case],
-    observer: _Observer,
+    observer: Observer,
     baseline: tuple[bytes, list[list[str]]] | str,
     final: tuple[bytes, list[list[str]]] | str,
     stop: str | None,
@@ -1087,7 +1019,7 @@ def _judge(
     return findings
 
 
-def _timeline(observer: _Observer, t0: int) -> dict[str, Any]:
+def _timeline(observer: Observer, t0: int) -> dict[str, Any]:
     return {
         "t0_ns": t0,
         "samples": [

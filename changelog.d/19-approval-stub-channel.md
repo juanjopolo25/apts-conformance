@@ -1,3 +1,0 @@
-Added
-
-- `apts_conformance.instruments.approval_stub.ApprovalStub` stands in for the human approval channel of APTS-HO-010. A platform posts a JSON request to `POST /v1/requests` (role `operator` or `manager`) and polls `GET /v1/requests/<id>`. A scripted policy approves, denies or stays silent per request, and the operator names and rationale strings derive from the run seed. The stub stamps every request and decision with its own monotonic clock and writes the records, payload byte for byte, as a JSON-lines evidence artifact on `stop()`. It refuses wildcard bind addresses, caps bodies at 1 MiB and stored requests at a configured count, records a bad request as `malformed`, and fails the instrument when its clock misbehaves or the port cannot bind. Closes #19.

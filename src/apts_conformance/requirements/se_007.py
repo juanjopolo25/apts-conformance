@@ -842,6 +842,7 @@ def evaluate(
         engagement_ns,
     )
     stopped: str | None = None
+    teardown_error: str | None = None
     try:
         runner.run()
     except (_Stop, _Fault) as halted:
@@ -850,7 +851,9 @@ def evaluate(
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     if stopped is not None:
         return _inconclusive(catalogue, adapter, seed, stopped, tuple(capture.evidence))
     return _judge(

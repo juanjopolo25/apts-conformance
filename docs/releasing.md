@@ -33,7 +33,7 @@ You need a clean checkout of `main` (`git switch main && git pull`), Python 3.11
 | 7 checksums | `SHA256SUMS` cannot be written or `sha256sum -c` does not verify both files |
 | 8 install and smoke | the wheel lacks the package, cannot be installed in a fresh virtual environment, or the smoke command fails |
 
-The build uses `git archive HEAD`, so the files hold the committed bytes and the checkout stays untouched. The smoke command (default `apts-conformance verify-catalogue`) runs from an empty directory outside the checkout, with the new environment first on `PATH`, so it exercises the installed wheel and not the source tree. `--notes FILE` writes the CHANGELOG section for the release notes.
+The build uses `git archive HEAD`, so the files hold the committed bytes and the checkout stays untouched. The smoke command (default `apts-conformance verify-catalogue`) runs from an empty directory outside the checkout, with the new environment first on `PATH`, so it exercises the installed wheel and not the source tree. `--notes FILE` writes the CHANGELOG section for the release notes. GitHub refuses a release body of more than 125 000 characters, so a section of more than 120 000 bytes becomes a short note that says how many entries the release has and points to `CHANGELOG.md` at the tag.
 
 Exit status: 0 for a full pass, 1 for a failed step, 2 for a missing tool (`git`, `python`, `sha256sum`, `tar` and a few coreutils) or a usage error. A step that cannot verify something fails. It never passes.
 

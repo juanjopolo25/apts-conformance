@@ -12,7 +12,9 @@
 #   --main-ref REF the ref HEAD must be an ancestor of (default: origin/main)
 #   --smoke CMD    run with bash from outside the checkout, with the installed wheel's bin
 #                  directory first on PATH (default: apts-conformance verify-catalogue)
-#   --notes FILE   write the CHANGELOG section of the release to FILE
+#   --notes FILE   write the CHANGELOG section of the release to FILE; a section of more than
+#                  120 000 bytes (GitHub refuses a release body over 125 000 characters) is
+#                  replaced by a short note that points to CHANGELOG.md at the tag
 #
 # Eight steps run in order. Each prints one `PASS n/8 name` or `FAIL n/8 name: cause` line
 # and the first failure stops the run:
@@ -160,6 +162,15 @@ shopt -u nullglob dotglob
 if [[ -n "$notes" ]]; then
     # Command substitution already dropped the trailing blank lines; drop the leading ones.
     printf '%s\n' "$section" | sed -e '/./,$!d' > "$notes" || fail "changelog" "cannot write $notes"
+    notes_bytes="$(wc -c < "$notes")"
+    if [[ "$notes_bytes" -gt 120000 ]]; then
+        where="CHANGELOG.md at the tag $tag"
+        if [[ -n "${GITHUB_REPOSITORY:-}" ]]; then
+            where="$where (https://github.com/${GITHUB_REPOSITORY}/blob/${tag}/CHANGELOG.md)"
+        fi
+        printf 'This release has %s entries, more than a GitHub release page can hold. Read them in %s.\n' \
+            "$entries" "$where" > "$notes" || fail "changelog" "cannot write $notes"
+    fi
 fi
 pass "changelog: [$version] has $entries entr(y/ies), [Unreleased] is empty, no fragment left"
 
@@ -203,11 +214,11 @@ mkdir -p "$out" || fail "build" "cannot create $out"
 mkdir "$work/src" || fail "build" "cannot create a build directory"
 git archive --format=tar HEAD | tar -x -C "$work/src" || fail "build" "git archive failed"
 if ! python -m pip wheel --no-deps --no-build-isolation --quiet -w "$out" "$work/src" > "$work/build.log" 2>&1; then
-    tail -n 5 "$work/build.log" >&2
+    tail -n 40 "$work/build.log" >&2
     fail "build" "pip wheel failed (see the lines above)"
 fi
 if ! (cd "$work/src" && python -c 'import sys, setuptools.build_meta as b; b.build_sdist(sys.argv[1])' "$out") > "$work/sdist.log" 2>&1; then
-    tail -n 5 "$work/sdist.log" >&2
+    tail -n 40 "$work/sdist.log" >&2
     fail "build" "sdist build failed (see the lines above)"
 fi
 shopt -s nullglob
@@ -239,7 +250,7 @@ pass "checksums: SHA256SUMS written and re-read, $ok_count OK"
 step
 python -m venv --without-pip --system-site-packages "$work/venv" > "$work/venv.log" 2>&1 || fail "install and smoke" "cannot create a virtual environment"
 if ! python -m pip --python "$work/venv/bin/python" install --no-deps --no-index --ignore-installed --quiet "$out/$wheel_file" > "$work/install.log" 2>&1; then
-    tail -n 5 "$work/install.log" >&2
+    tail -n 40 "$work/install.log" >&2
     fail "install and smoke" "pip install of the wheel failed (see the lines above)"
 fi
 # The environment may hold an editable install of the project. The wheel must carry the package

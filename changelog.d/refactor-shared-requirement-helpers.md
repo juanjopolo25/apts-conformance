@@ -1,3 +1,0 @@
-Fixed
-
-- AR-010, AR-012 and HO-010 no longer hang, run out of memory or crash on a hostile audit log export. The platform under test chooses the path, the size and the bytes of its export. An export that is a named pipe, a directory or a symbolic link, one that reports a negative size or more than 64 MiB, and one that holds a line over 1 MiB or JSON nested beyond the JSON reader (100000 open brackets) each end as `inconclusive` with the reason in the rationale. The toolkit reads at most one byte more than the reported size, so a file that grows or lies about its size cannot fill the memory. HO-010 reads a log entry nested 600 levels deep and no longer stops with a `RecursionError`. The results of the stand-in platforms are unchanged.

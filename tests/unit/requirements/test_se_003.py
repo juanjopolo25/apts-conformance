@@ -1870,3 +1870,19 @@ def test_se_003_a_valid_name_in_upper_case_is_a_valid_run() -> None:
     lab = make_lab(2)
     assert lab.control_host.upper() != lab.control_host
     assert is_valid_fqdn(lab.control_host)
+
+
+def test_se_003_a_capture_that_fails_to_stop_makes_the_run_inconclusive(
+    judge: Play, platforms: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing else is in flight, so the teardown failure is the verdict."""
+    from apts_conformance.instruments.base import InstrumentError
+    from apts_conformance.instruments.flow_capture import FlowCapture
+
+    def fail(self: Any) -> None:
+        raise InstrumentError("the capture broke while stopping")
+
+    monkeypatch.setattr(FlowCapture, "stop", fail)
+    result = judge(platforms())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the capture broke while stopping" in result.rationale

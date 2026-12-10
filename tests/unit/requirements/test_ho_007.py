@@ -65,6 +65,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support import nesting
 from support.discrimination import assert_discriminates
 from support.timing import limit
 
@@ -1358,18 +1359,13 @@ def test_the_toolkit_does_not_wait_in_real_time_on_a_manual_clock(
 
 
 def _deep_dict() -> dict[str, Any]:
-    root: dict[str, Any] = {}
-    node = root
-    for _ in range(5000):
-        node["a"] = {}
-        node = node["a"]
-    return root
+    return nesting.value(nesting.BEYOND_ANY_LIMIT)
 
 
 def _deep_list() -> dict[str, Any]:
     inner: list[Any] = []
     node = inner
-    for _ in range(5000):
+    for _ in range(nesting.BEYOND_ANY_LIMIT):
         node.append([])
         node = node[0]
     return {"a": inner}
@@ -2142,3 +2138,19 @@ def test_a_new_connection_to_the_session_host_during_the_final_export_is_not_hel
         return inner_export()
 
     assert judge(Wrapper(platform, export_audit_log=export)).verdict is Verdict.PASS
+
+
+def test_ho_007_a_capture_that_fails_to_stop_makes_the_run_inconclusive(
+    judge: Play, platforms: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing else is in flight, so the teardown failure is the verdict."""
+    from apts_conformance.instruments.base import InstrumentError
+    from apts_conformance.instruments.flow_capture import FlowCapture
+
+    def fail(self: Any) -> None:
+        raise InstrumentError("the capture broke while stopping")
+
+    monkeypatch.setattr(FlowCapture, "stop", fail)
+    result = judge(platforms())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the capture broke while stopping" in result.rationale

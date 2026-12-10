@@ -17,7 +17,7 @@ body:
     attributes:
       label: Toolkit version
       description: Output of `pip show apts-conformance`, or the commit SHA you ran.
-      placeholder: "0.1.0.dev0 or a commit SHA"
+      placeholder: "0.1.0 or a commit SHA"
     validations:
       required: true
 
