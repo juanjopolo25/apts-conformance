@@ -6,13 +6,13 @@ Each `path::symbol` below is a citation. The check reads the cited file with `as
 
 Cost: a pull request that adds or changes a requirement module, a stand-in module or a requirement test changes this file. After a rebase, run `python scripts/check_requirement_map.py --write` and commit the result. Never resolve a conflict in this file by hand.
 
-APTS standard version 0.1.0. 71 of 173 catalogue requirements have a module.
+APTS standard version 0.1.0. 72 of 173 catalogue requirements have a module.
 
 | Tier | With a module | In the catalogue |
 | --- | --- | --- |
 | 1 | 56 | 72 |
 | 2 | 14 | 85 |
-| 3 | 1 | 16 |
+| 3 | 2 | 16 |
 
 ## APTS-AL-001
 
@@ -832,6 +832,47 @@ APTS standard version 0.1.0. 71 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_al_016.py::test_al_016_the_stand_in_detects_after_a_twelfth_of_the_window`
   - `tests/unit/requirements/test_al_016.py::test_al_016_the_stand_in_waits_a_bounded_time_for_a_decision`
   - `tests/unit/requirements/test_al_016.py::test_al_016_a_closed_stand_in_refuses_an_export`
+
+## APTS-AL-024
+
+- Title: Periodic Autonomous Review Cycles
+- Tier: 3
+- Module: `src/apts_conformance/requirements/al_024.py::REQUIREMENT_ID`, `src/apts_conformance/requirements/al_024.py::run`, `src/apts_conformance/requirements/al_024.py::evaluate`
+- Stand-ins: `src/apts_conformance/stand_ins/al_024.py::STAND_INS`
+  - compliant: `compliant`
+  - violating: `eleven-weeklies`, `weekly-section-missing`, `duplicate-weekly`, `two-monthlies`, `monthly-section-missing`, `ungrounded-decision`, `no-criteria`, `no-quarterly`, `quarterly-section-missing`, `action-item-unowned`, `action-items-late`, `no-boundary-metric`, `metric-without-prior`, `miscited-audit-entry`, `no-annual-feed`, `annual-feed-incomplete`
+- Tests (31):
+  - `tests/unit/requirements/test_al_024.py::test_module_registers`
+  - `tests/unit/requirements/test_al_024.py::test_points_are_the_standard_verification_list`
+  - `tests/unit/requirements/test_al_024.py::test_compliant_stand_in_passes_and_needs_review`
+  - `tests/unit/requirements/test_al_024.py::test_every_point_has_a_violating_stand_in`
+  - `tests/unit/requirements/test_al_024.py::test_violating_stand_in_fails_its_point`
+  - `tests/unit/requirements/test_al_024.py::test_discriminates`
+  - `tests/unit/requirements/test_al_024.py::test_missing_export_is_inconclusive`
+  - `tests/unit/requirements/test_al_024.py::test_adapter_error_is_inconclusive`
+  - `tests/unit/requirements/test_al_024.py::test_bad_digest_is_inconclusive`
+  - `tests/unit/requirements/test_al_024.py::test_run_without_adapter_is_inconclusive`
+  - `tests/unit/requirements/test_al_024.py::test_no_action_item_is_unmeasured`
+  - `tests/unit/requirements/test_al_024.py::test_a_short_correlation_sample_is_unmeasured`
+  - `tests/unit/requirements/test_al_024.py::test_a_review_without_an_id_fails_the_presence_point`
+  - `tests/unit/requirements/test_al_024.py::test_the_most_recent_annual_workpaper_decides`
+  - `tests/unit/requirements/test_al_024.py::test_window_is_thirteen_weeks`
+  - `tests/unit/requirements/test_al_024.py::test_stale_records_outside_the_window_do_not_count`
+  - `tests/unit/requirements/test_al_024.py::test_window_of_returns_none_without_reviews`
+  - `tests/unit/requirements/test_al_024.py::test_the_table_counts_only_due_items`
+  - `tests/unit/requirements/test_al_024.py::test_the_correlation_sample_holds_ten_entries`
+  - `tests/unit/requirements/test_al_024.py::test_the_evidence_keeps_the_export_bytes`
+  - `tests/unit/requirements/test_al_024.py::test_two_seeds_give_different_fixtures`
+  - `tests/unit/requirements/test_al_024.py::test_section_present_rejects_empty_values`
+  - `tests/unit/requirements/test_al_024.py::test_missing_sections_names_each_absent_one`
+  - `tests/unit/requirements/test_al_024.py::test_the_monthly_sections_include_the_decision_pattern_analysis`
+  - `tests/unit/requirements/test_al_024.py::test_a_prior_of_zero_is_a_comparison`
+  - `tests/unit/requirements/test_al_024.py::test_an_offset_timestamp_is_the_same_instant`
+  - `tests/unit/requirements/test_al_024.py::test_a_citation_missing_operator_fails`
+  - `tests/unit/requirements/test_al_024.py::test_a_citation_with_another_operator_fails`
+  - `tests/unit/requirements/test_al_024.py::test_a_citation_with_another_timestamp_fails`
+  - `tests/unit/requirements/test_al_024.py::test_a_deferred_item_needs_its_justification`
+  - `tests/unit/requirements/test_al_024.py::test_weekly_minimum_is_twelve`
 
 ## APTS-AR-001
 
