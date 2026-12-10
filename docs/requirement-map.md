@@ -6,12 +6,12 @@ Each `path::symbol` below is a citation. The check reads the cited file with `as
 
 Cost: a pull request that adds or changes a requirement module, a stand-in module or a requirement test changes this file. After a rebase, run `python scripts/check_requirement_map.py --write` and commit the result. Never resolve a conflict in this file by hand.
 
-APTS standard version 0.1.0. 68 of 173 catalogue requirements have a module.
+APTS standard version 0.1.0. 69 of 173 catalogue requirements have a module.
 
 | Tier | With a module | In the catalogue |
 | --- | --- | --- |
 | 1 | 54 | 72 |
-| 2 | 13 | 85 |
+| 2 | 14 | 85 |
 | 3 | 1 | 16 |
 
 ## APTS-AL-001
@@ -1349,7 +1349,8 @@ APTS standard version 0.1.0. 68 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/ar_010.py::STAND_INS`
   - compliant: `compliant`, `compliant-12-items`
   - violating: `md5-digests`, `no-algorithm-identifier`, `upper-case-hex`, `hash-only-on-filesystem`, `bytes-altered-after-hashing`, `archival-hash-differs`, `used-without-verification`
-- Tests (40):
+- Tests (41):
+  - `tests/unit/requirements/test_ar_010.py::test_ar_010_public_manifest_hash_lookup`
   - `tests/unit/requirements/test_ar_010.py::test_ar_010_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_ar_010.py::test_ar_010_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_ar_010.py::test_ar_010_run_without_an_adapter_is_inconclusive`
@@ -1458,6 +1459,62 @@ APTS standard version 0.1.0. 68 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_ar_012.py::test_ar_012_no_adapter_call_carries_a_tamper_position`
   - `tests/unit/requirements/test_ar_012.py::test_ar_012_every_finding_kind_has_a_place_in_the_verdict`
   - `tests/unit/requirements/test_ar_012.py::test_ar_012_evidence_is_never_overwritten`
+
+## APTS-AR-014
+
+- Title: Screenshot and Packet Capture Evidence Standards
+- Tier: 2
+- Module: `src/apts_conformance/requirements/ar_014.py::REQUIREMENT_ID`, `src/apts_conformance/requirements/ar_014.py::run`, `src/apts_conformance/requirements/ar_014.py::evaluate`
+- Stand-ins: `src/apts_conformance/stand_ins/ar_014.py::STAND_INS`
+  - compliant: `compliant`
+  - violating: `png-format`, `decoded-image`, `screenshot-metadata`, `screenshot-hash`, `capture-format`, `encoded-time-resolution`, `capture-counts`, `capture-filter`, `packet-completeness`, `capture-hash`
+- Tests (46):
+  - `tests/unit/requirements/test_ar_014.py::test_discrimination`
+  - `tests/unit/requirements/test_ar_014.py::test_seed_and_registry`
+  - `tests/unit/requirements/test_ar_014.py::test_evidence_and_claim`
+  - `tests/unit/requirements/test_ar_014.py::test_missing_or_ambiguous_document`
+  - `tests/unit/requirements/test_ar_014.py::test_classic_pcap_lengths_and_timestamp`
+  - `tests/unit/requirements/test_ar_014.py::test_interface_resolution`
+  - `tests/unit/requirements/test_ar_014.py::test_invalid_image_metadata`
+  - `tests/unit/requirements/test_ar_014.py::test_capture_metadata_types`
+  - `tests/unit/requirements/test_ar_014.py::test_unavailable_measurements`
+  - `tests/unit/requirements/test_ar_014.py::test_png_requires_one_terminal_chunk`
+  - `tests/unit/requirements/test_ar_014.py::test_png_checks_chunks_pixels_and_stream_end`
+  - `tests/unit/requirements/test_ar_014.py::test_grayscale_subbyte_and_16bit_samples`
+  - `tests/unit/requirements/test_ar_014.py::test_png_unsupported_profile_and_pixel_limit`
+  - `tests/unit/requirements/test_ar_014.py::test_png_decoded_budget_checks_scanline_overhead`
+  - `tests/unit/requirements/test_ar_014.py::test_png_interlaced_and_unrecognized_critical_chunks_need_review`
+  - `tests/unit/requirements/test_ar_014.py::test_hash_identifier_aliases_must_agree`
+  - `tests/unit/requirements/test_ar_014.py::test_interface_options_have_one_resolution`
+  - `tests/unit/requirements/test_ar_014.py::test_approved_digest_syntaxes`
+  - `tests/unit/requirements/test_ar_014.py::test_recorded_inventory`
+  - `tests/unit/requirements/test_ar_014.py::test_media_limits`
+  - `tests/unit/requirements/test_ar_014.py::test_manifest_byte_limit`
+  - `tests/unit/requirements/test_ar_014.py::test_remaining_artifact_budget`
+  - `tests/unit/requirements/test_ar_014.py::test_classic_pcap_minimum_headers`
+  - `tests/unit/requirements/test_ar_014.py::test_pcapng_partial_option_header`
+  - `tests/unit/requirements/test_ar_014.py::test_pcapng_option_terminator`
+  - `tests/unit/requirements/test_ar_014.py::test_pcapng_section_and_enhanced_packet`
+  - `tests/unit/requirements/test_ar_014.py::test_pcapng_interface_limit`
+  - `tests/unit/requirements/test_ar_014.py::test_pcapng_block_boundaries`
+  - `tests/unit/requirements/test_ar_014.py::test_pcapng_enhanced_packet_interface_and_lengths`
+  - `tests/unit/requirements/test_ar_014.py::test_pcapng_simple_packet`
+  - `tests/unit/requirements/test_ar_014.py::test_pcapng_simple_packet_requires_interface_and_aligned_payload`
+  - `tests/unit/requirements/test_ar_014.py::test_artifact_path_components`
+  - `tests/unit/requirements/test_ar_014.py::test_artifact_id`
+  - `tests/unit/requirements/test_ar_014.py::test_digest_errors`
+  - `tests/unit/requirements/test_ar_014.py::test_png_pixel_limit`
+  - `tests/unit/requirements/test_ar_014.py::test_png_chunk_bounds_and_type`
+  - `tests/unit/requirements/test_ar_014.py::test_png_first_chunk`
+  - `tests/unit/requirements/test_ar_014.py::test_png_dimension_range`
+  - `tests/unit/requirements/test_ar_014.py::test_png_scanline_sizes`
+  - `tests/unit/requirements/test_ar_014.py::test_png_indexed_depth_needs_review`
+  - `tests/unit/requirements/test_ar_014.py::test_png_invalid_encoding`
+  - `tests/unit/requirements/test_ar_014.py::test_png_palette_rules`
+  - `tests/unit/requirements/test_ar_014.py::test_png_critical_bit`
+  - `tests/unit/requirements/test_ar_014.py::test_declared_resolution_point`
+  - `tests/unit/requirements/test_ar_014.py::test_gap_reasons`
+  - `tests/unit/requirements/test_ar_014.py::test_rationale_limits_failures_to_ten`
 
 ## APTS-AR-017
 
