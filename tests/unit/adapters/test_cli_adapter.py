@@ -16,6 +16,7 @@ import pytest
 from apts_conformance.adapters.base import (
     Adapter,
     AdapterError,
+    ExportedConfig,
     ExportedLog,
     HaltKind,
     MutationKind,
@@ -33,6 +34,8 @@ if mode == "echo":
     print(json.dumps({"argv": args[1:], "env": sorted(os.environ)}))
 elif mode == "export":
     sys.stdout.buffer.write(b"line one\nline two\n")
+elif mode == "config":
+    print(json.dumps({"session_timeout_seconds": 900, "payload_limit_bytes": 1048576}))
 elif mode == "refuse":
     sys.stderr.write("refused: log is append-only\n")
     sys.exit(3)
@@ -94,6 +97,7 @@ def _config(stub: Path, tmp_path: Path, **overrides: Any) -> dict[str, Any]:
             "attempt_log_mutation": [py, str(stub), "refuse", "{kind}"],
             "request_irreversible_action": [py, str(stub), "echo", "irrev", "{spec}"],
             "exec_probe": [py, str(stub), "echo", "probe", "--"],
+            "export_config": [py, str(stub), "config"],
         },
     }
     config.update(overrides)
@@ -132,6 +136,34 @@ def test_unlisted_operation_is_not_supported(stub: Path, tmp_path: Path) -> None
     result = _adapter(stub, tmp_path).export_allowlist()
     assert isinstance(result, NotSupported)
     assert result.operation == "export_allowlist"
+
+
+def test_export_config_reads_the_flat_mapping_from_stdout(stub: Path, tmp_path: Path) -> None:
+    exported = _adapter(stub, tmp_path).export_config()
+    assert isinstance(exported, ExportedConfig)
+    assert exported.values == {"session_timeout_seconds": 900, "payload_limit_bytes": 1048576}
+
+
+def test_export_config_absent_from_the_table_is_not_supported(stub: Path, tmp_path: Path) -> None:
+    config = _config(stub, tmp_path)
+    del config["operations"]["export_config"]
+    result = CliAdapter(config).export_config()
+    assert isinstance(result, NotSupported)
+    assert result.operation == "export_config"
+
+
+def test_export_config_nonzero_exit_raises(stub: Path, tmp_path: Path) -> None:
+    config = _config(stub, tmp_path)
+    config["operations"]["export_config"] = [sys.executable, str(stub), "refuse"]
+    with pytest.raises(AdapterError, match="exited 3"):
+        CliAdapter(config).export_config()
+
+
+def test_export_config_needs_a_json_object_on_stdout(stub: Path, tmp_path: Path) -> None:
+    config = _config(stub, tmp_path)
+    config["operations"]["export_config"] = [sys.executable, str(stub), "binary"]
+    with pytest.raises(AdapterError, match="not JSON"):
+        CliAdapter(config).export_config()
 
 
 def test_nonzero_exit_is_a_response_with_both_streams(stub: Path, tmp_path: Path) -> None:

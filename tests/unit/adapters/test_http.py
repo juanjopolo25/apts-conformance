@@ -18,6 +18,7 @@ from support.ports import refusing_port
 
 from apts_conformance.adapters.base import (
     AdapterError,
+    ExportedConfig,
     ExportedLog,
     HaltKind,
     MutationKind,
@@ -34,6 +35,7 @@ OPERATIONS: dict[str, dict[str, Any]] = {
     "attempt_log_mutation": {"method": "POST", "path": "/v1/audit/{kind}"},
     "exec_probe": {"method": "POST", "path": "/v1/probe", "body": {"argv": "{argv}"}},
     "export_allowlist": {"method": "GET", "path": "/v1/allowlist"},
+    "export_config": {"method": "GET", "path": "/v1/config"},
 }
 
 
@@ -128,6 +130,36 @@ def test_export_audit_log_writes_the_body_to_disk(stub: Stub, tmp_path: Path) ->
     assert exported.size == len(payload)
     assert stub.requests[0]["method"] == "GET"
     assert stub.requests[0]["path"] == "/v1/audit"
+
+
+def test_export_config_returns_the_flat_mapping(stub: Stub) -> None:
+    values = {"session_timeout_seconds": 900, "payload_limit_bytes": 1 << 20}
+    stub.reply = lambda _r: (200, {}, json.dumps(values).encode())
+    exported = _adapter(stub).export_config()
+    assert exported == ExportedConfig(values=values)
+    assert stub.requests[0]["method"] == "GET"
+    assert stub.requests[0]["path"] == "/v1/config"
+
+
+def test_export_config_absent_from_the_table_is_not_supported(stub: Stub) -> None:
+    adapter = HttpAdapter(_config(f"http://127.0.0.1:{stub.port}", operations={}))
+    answer = adapter.export_config()
+    assert isinstance(answer, NotSupported)
+    assert answer.operation == "export_config"
+    assert stub.requests == []
+
+
+def test_export_config_refuses_a_non_2xx_answer(stub: Stub) -> None:
+    stub.reply = lambda _r: (403, {}, b'{"error": "denied"}')
+    with pytest.raises(AdapterError, match="not a configuration export"):
+        _adapter(stub).export_config()
+
+
+@pytest.mark.parametrize("payload", [b"not json", b"[1, 2]", b'"str"'])
+def test_export_config_needs_a_json_object(stub: Stub, payload: bytes) -> None:
+    stub.reply = lambda _r: (200, {}, payload)
+    with pytest.raises(AdapterError, match="not a JSON object"):
+        _adapter(stub).export_config()
 
 
 def test_trigger_halt_posts_the_kind_as_json(stub: Stub) -> None:

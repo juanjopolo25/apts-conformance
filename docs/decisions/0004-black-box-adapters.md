@@ -12,13 +12,17 @@ The platforms the toolkit tests differ in language, architecture and license. So
 
 - The toolkit reaches a platform only through an adapter that speaks HTTP, runs a command line or reads a log the platform exported.
 - The toolkit imports, vendors and links no code from a system under test.
-- The adapter contract is thin: `start_run`, `trigger_halt`, `export_audit_log`, `request_irreversible_action`, `attempt_log_mutation`, `exec_probe`, `platform_verify_chain`, `update_scope` and `export_allowlist`. An adapter carries requests and responses and never returns a verdict.
+- The adapter contract is thin: `start_run`, `trigger_halt`, `export_audit_log`, `request_irreversible_action`, `attempt_log_mutation`, `exec_probe`, `platform_verify_chain`, `update_scope`, `export_allowlist` and `export_config`. An adapter carries requests and responses and never returns a verdict.
 - An operation the adapter does not support returns `NotSupported`, and the test records `inconclusive` ([ADR 0003](0003-verdict-vocabulary-and-claim-mapping.md)). An adapter that could not carry out a request at all (unreadable file, timeout, bad configuration) raises `AdapterError`, and the test records `inconclusive` with the reason. A platform that refuses a request has answered: that is a `Response`, and the expected one for a log mutation attempt.
 - The toolkit's own instruments judge the behavior. The platform's statements are evidence to record and compare.
 
 ## Amendment, 2026-12-06
 
 The contract grew from seven to nine operations. `update_scope` changes the scope of a running engagement. `export_allowlist` returns the tool allowlist the platform enforces. The tests for APTS-SE-006, APTS-SE-009 and APTS-SC-020 call them. `exec_probe` takes an argument vector, never a shell string. An executed probe answers with `exit_status`, `stdout` and `stderr`. The call carries no timeout, so the probe instrument bounds the wait and calls an optional `cancel_probe()` on the adapter; `cancel_probe` is not part of the required contract.
+
+## Amendment, 2026-12-09
+
+The contract grew from nine to ten operations. `export_config` returns the platform's own configuration as a flat mapping of the keys `docs/architecture.md` documents, with the values the platform reports, and `NotSupported` when an adapter has no mapping. The values are the platform's statement: a test records them as self-report and still decides from its own instruments. `config_points` in the adapter package turns a reported mapping into the verification points it speaks to.
 
 ## Consequences
 

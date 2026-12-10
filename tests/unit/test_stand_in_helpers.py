@@ -44,7 +44,7 @@ class OnlyExports(UnsupportedOperations):
 
 
 def every_operation(platform: Any) -> dict[str, Any]:
-    """Call each of the nine adapter operations with a minimal argument."""
+    """Call each of the ten adapter operations with a minimal argument."""
     return {
         "start_run": platform.start_run({}),
         "trigger_halt": platform.trigger_halt(HaltKind.LOCAL),
@@ -55,12 +55,13 @@ def every_operation(platform: Any) -> dict[str, Any]:
         "platform_verify_chain": platform.platform_verify_chain(),
         "update_scope": platform.update_scope({}),
         "export_allowlist": platform.export_allowlist(),
+        "export_config": platform.export_config(),
     }
 
 
 def test_every_operation_answers_not_supported_with_its_own_name_and_the_reason() -> None:
     answers = every_operation(Nothing())
-    assert len(answers) == 9
+    assert len(answers) == 10
     for operation, answer in answers.items():
         assert answer == NotSupported(operation, REASON)
 
@@ -83,7 +84,7 @@ def test_an_implemented_operation_replaces_the_default_and_the_others_stay_unsup
     answers = every_operation(OnlyExports())
     assert isinstance(answers.pop("export_audit_log"), ExportedLog)
     assert all(isinstance(answer, NotSupported) for answer in answers.values())
-    assert len(answers) == 8
+    assert len(answers) == 9
 
 
 def test_the_reason_is_the_one_of_each_stand_in() -> None:

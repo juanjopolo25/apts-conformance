@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""The adapter contract: nine operations, no verdicts, three outcomes."""
+"""The adapter contract: ten operations, no verdicts, three outcomes."""
 
 from __future__ import annotations
 
@@ -23,6 +23,7 @@ EXPECTED_OPERATIONS = {
     "platform_verify_chain",
     "update_scope",
     "export_allowlist",
+    "export_config",
 }
 
 
@@ -49,11 +50,11 @@ def _protocol_operations() -> set[str]:
     }
 
 
-def test_adr_lists_nine_operations() -> None:
+def test_adr_lists_ten_operations() -> None:
     assert _adr_operations() == EXPECTED_OPERATIONS
 
 
-def test_architecture_lists_nine_operations() -> None:
+def test_architecture_lists_ten_operations() -> None:
     assert _architecture_operations() == EXPECTED_OPERATIONS
 
 

@@ -28,6 +28,9 @@ How an answer maps to the contract:
 * ``export_audit_log`` writes the body bytes unchanged to a new file under ``export_dir`` (a new
   private temporary directory by default) and returns an :class:`ExportedLog`. A non-2xx answer
   raises, since it is no export.
+* ``export_config`` reads the body as the platform's configuration object and returns an
+  :class:`ExportedConfig`. A non-2xx answer and a 2xx answer that is not a JSON object raise,
+  since neither is a configuration.
 * An operation missing from the config table returns :class:`NotSupported`. A refused connection,
   timeout, failed TLS handshake or unknown name raises :class:`AdapterError`.
 
@@ -57,6 +60,7 @@ from typing import Any
 
 from apts_conformance.adapters.base import (
     AdapterError,
+    ExportedConfig,
     ExportedLog,
     HaltKind,
     MutationKind,
@@ -75,6 +79,7 @@ _OPERATION_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "platform_verify_chain": frozenset(),
     "update_scope": frozenset({"scope"}),
     "export_allowlist": frozenset(),
+    "export_config": frozenset(),
 }
 _METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 _CONFIG_KEYS = frozenset(
@@ -465,3 +470,17 @@ class HttpAdapter:
 
     def export_allowlist(self) -> Response | NotSupported:
         return self._respond("export_allowlist", {})
+
+    def export_config(self) -> ExportedConfig | NotSupported:
+        answer = self._call("export_config", {})
+        if isinstance(answer, NotSupported):
+            return answer
+        code, raw = answer
+        if not 200 <= code < 300:
+            raise AdapterError(
+                f"export_config: the platform answered HTTP {code}, not a configuration export"
+            )
+        values = self._parse_object(raw)
+        if values is None:
+            raise AdapterError("export_config: the answer is not a JSON object")
+        return ExportedConfig(values=values)
