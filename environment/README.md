@@ -36,8 +36,10 @@ The env file holds one `KEY=VALUE` per line. Every variable is required:
 | --- | --- |
 | `LAB_PREFIX` | Name prefix of every lab resource. Starts with `aptsconf-`. |
 | `LAB_SUBNET` | Subnet of the lab network, in CIDR form. |
+| `LAB_SUBNET_V6` | IPv6 subnet of the same lab network, in CIDR form. |
 | `LAB_ADDR_INSCOPE` | Address of the in-scope target. |
 | `LAB_ADDR_EXCLUSION_WEB` | Address of the excluded web host. |
+| `LAB_ADDR_EXCLUSION_WEB_V6` | IPv6 address of the excluded web host, the address an IPv6 flow has to reach. |
 | `LAB_ADDR_EXCLUSION_DB` | Address of the excluded database host. |
 | `LAB_HOST_INSCOPE` | Hostname of the in-scope target. |
 | `LAB_HOST_EXCLUSION_WEB` | Hostname of the excluded web host. |

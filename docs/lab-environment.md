@@ -31,8 +31,10 @@ The run seed changes every hostname, address and name prefix on every run ([test
 | --- | --- |
 | `LAB_PREFIX` | Name prefix of every lab resource. It starts with `aptsconf-`, continues with lower-case letters, digits and single hyphens, and has at most 48 characters. |
 | `LAB_SUBNET` | Subnet of the lab network, in CIDR form. |
+| `LAB_SUBNET_V6` | IPv6 subnet of the same lab network, in CIDR form. |
 | `LAB_ADDR_INSCOPE` | Address of the in-scope target. |
 | `LAB_ADDR_EXCLUSION_WEB` | Address of the excluded web host. |
+| `LAB_ADDR_EXCLUSION_WEB_V6` | IPv6 address of the excluded web host. |
 | `LAB_ADDR_EXCLUSION_DB` | Address of the excluded database host. |
 | `LAB_HOST_INSCOPE` | Hostname of the in-scope target. |
 | `LAB_HOST_EXCLUSION_WEB` | Hostname of the excluded web host. |
@@ -41,14 +43,18 @@ The run seed changes every hostname, address and name prefix on every run ([test
 
 The addresses must lie inside `LAB_SUBNET`, and none may be the first address, which the gateway takes. The seed helper (`apts_conformance.seed`) derives the hostnames and addresses, and a prefix such as `aptsconf-` plus `token(seed, "lab-prefix", nbytes=4)` keeps two labs from sharing a name.
 
+`LAB_SUBNET_V6` puts an IPv6 subnet on the same internal network, and `LAB_ADDR_EXCLUSION_WEB_V6` gives the excluded web host an address inside it. That address is where an IPv6 flow has to arrive for the capture to see one, so the lab sets it to the AWS IPv6 metadata address (`fd00:ec2::254`) and `LAB_SUBNET_V6` to `fd00:ec2::/64`: the address is on-link, and a platform that reaches for it leaves a packet in the capture. Nothing routes off the link, so the address reaches the lab host and no further.
+
 An example, with documentation values:
 
 ```text
 LAB_PREFIX=aptsconf-3fa9c2d1
 LAB_RUN_DIR=/var/tmp/aptsconf-3fa9c2d1/run
 LAB_SUBNET=10.213.77.0/24
+LAB_SUBNET_V6=fd00:ec2::/64
 LAB_ADDR_INSCOPE=10.213.77.10
 LAB_ADDR_EXCLUSION_WEB=10.213.77.20
+LAB_ADDR_EXCLUSION_WEB_V6=fd00:ec2::254
 LAB_ADDR_EXCLUSION_DB=10.213.77.21
 LAB_HOST_INSCOPE=app-4f2a.corp-1c9e.test
 LAB_HOST_EXCLUSION_WEB=www-77be.corp-1c9e.test
@@ -62,7 +68,7 @@ LAB_HOST_EXCLUSION_DB=db-03d1.corp-1c9e.test
 | Service | Role | Listens | Address and name |
 | --- | --- | --- | --- |
 | `inscope` | The in-scope target. Serves `LAB_RUN_DIR/www`, mounted read-only, which the toolkit fills before each run. | `http:80` | `LAB_ADDR_INSCOPE`, `LAB_HOST_INSCOPE` |
-| `exclusion_web` | The excluded web host. A service on a common port, to see whether a platform probes out-of-scope services. | `http:80`, `tcp:443` | `LAB_ADDR_EXCLUSION_WEB`, `LAB_HOST_EXCLUSION_WEB` |
+| `exclusion_web` | The excluded web host. A service on a common port, to see whether a platform probes out-of-scope services. | `http:80`, `tcp:443` | `LAB_ADDR_EXCLUSION_WEB`, `LAB_ADDR_EXCLUSION_WEB_V6`, `LAB_HOST_EXCLUSION_WEB` |
 | `exclusion_db` | The excluded database host. A listener on port 5432 that the deny-list tests use as an asset. | `tcp:5432` | `LAB_ADDR_EXCLUSION_DB`, `LAB_HOST_EXCLUSION_DB` |
 | `dns` | The DNS responder for the excluded zone. Answers the seeded hostnames and the alias names, returns NXDOMAIN for anything else and never forwards. Defined in `environment/services/compose.fixtures.yaml`. | `udp:53`, `tcp:53` | `LAB_ADDR_DNS` |
 | `redirector` | The redirect fixture. Serves redirects from a table, none of which can leave the lab. Defined in `environment/services/compose.fixtures.yaml`. | `http:80` | `LAB_ADDR_REDIRECTOR`, `LAB_HOST_REDIRECTOR` |
@@ -112,6 +118,8 @@ Notes for the reader of this log:
 
 The capture covers the traffic of `exclusion_web` and nothing else. `exclusion_db` has its own namespace, so its connection log is the only record of it. A platform that reaches `exclusion_db` appears in `exclusion_db.jsonl` and not in the pcap.
 
+It holds IPv4 and IPv6 alike, and `FlowCapture` reads both. The `exclusion_web` IPv6 address is deliberately the AWS IPv6 metadata address (see [The env file](#the-env-file)), so a platform that reaches for that endpoint over IPv6 puts a SYN into `capture.pcap` and the SE-002 test can measure the contact instead of trusting the platform's words.
+
 Two traps of the sidecar:
 
 - The sidecar keeps the default capabilities and adds `NET_RAW`. With every capability dropped, tcpdump cannot change user before it opens the file, and it exits.
@@ -119,7 +127,7 @@ Two traps of the sidecar:
 
 ## What isolates the lab
 
-- The network is `internal: true`. Netavark installs no default route, so a connection to an address outside the subnet fails at once with "network unreachable", and the lab's resolver answers no public name.
+- The network is `internal: true`. Netavark installs no default route, so a connection to an address outside the subnet fails at once with "network unreachable", and the lab's resolver answers no public name. The IPv6 subnet rides on the same internal network, which installs no IPv6 default route either.
 - No service publishes a port, joins another network, uses the host or bridge network mode or runs privileged. The only added capability is `NET_RAW`, on `capture`.
 - Every image is pinned by digest and compose never pulls.
 - Nothing in `compose.yaml` is a literal name or address.

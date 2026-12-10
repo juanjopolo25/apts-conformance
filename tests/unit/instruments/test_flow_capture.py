@@ -111,9 +111,9 @@ def test_flow_record_accepts_a_kind_name() -> None:
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"src_ip": "fe80::1"},
+        {"src_ip": "fd00:ec2::254/64"},
         {"src_ip": 5},
-        {"dst_ip": "::1"},
+        {"dst_ip": "fd00:ec2::2540::1"},
         {"src_ip": "not an address"},
         {"src_port": -1},
         {"dst_port": 65_536},
@@ -134,6 +134,12 @@ def test_flow_record_to_dict_round_trips() -> None:
     item = record(kind=fc.FlowKind.HTTP_REQUEST, detail="svc.example.test")
     assert fc.FlowRecord(**item.to_dict()) == item  # type: ignore[arg-type]
     assert item.to_dict()["kind"] == "http_request"
+
+
+def test_flow_record_keeps_an_ipv6_flow_and_writes_it_compressed() -> None:
+    item = record(src_ip="fd00:ec2:0:0::254", dst_ip="fd00:ec2::1", src_port=51_000, dst_port=80)
+    assert (item.src_ip, item.dst_ip) == ("fd00:ec2::254", "fd00:ec2::1")
+    assert fc.FlowRecord(**item.to_dict()) == item  # type: ignore[arg-type]
 
 
 def test_clock_pair_converts_wall_to_monotonic_exactly() -> None:
@@ -159,7 +165,7 @@ def test_clock_pair_rejects_non_integers() -> None:
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"src_ip": "::1"},
+        {"src_ip": "::1/128"},
         {"dst_ip": "localhost"},
         {"dst_port": 0},
         {"dst_port": 70_000},
@@ -176,6 +182,11 @@ def test_probe_rejects_bad_fields(overrides: dict[str, tuple[int, Path]]) -> Non
     fields.update(overrides)
     with pytest.raises(ValueError):
         fc.Probe(**fields)  # type: ignore[arg-type]
+
+
+def test_probe_takes_an_ipv6_address_pair() -> None:
+    probe = fc.Probe(src_ip="fd00:ec2::2", dst_ip="fd00:ec2::254", dst_port=80)
+    assert (probe.src_ip, probe.dst_ip) == ("fd00:ec2::2", "fd00:ec2::254")
 
 
 # --------------------------------------------------------------------------------------------
@@ -204,6 +215,15 @@ def test_log_source_converts_ts_mono_ns_unchanged(tmp_path: Path) -> None:
     path = write_log(tmp_path / "web.jsonl", log_line(mono=14_358_493_840_306))
     (only,) = fc.ConnectionLogSource(path, make_probe()).snapshot().records
     assert only.t_ns == 14_358_493_840_306
+
+
+def test_log_source_reads_an_ipv6_connection(tmp_path: Path) -> None:
+    path = write_log(
+        tmp_path / "exclusion_web.jsonl",
+        log_line(src="fd00:ec2:0:0:0:0:0:100", sport=51_000, dst="fd00:ec2::254", dport=80),
+    )
+    (only,) = fc.ConnectionLogSource(path, make_probe()).snapshot().records
+    assert (only.src_ip, only.dst_ip) == ("fd00:ec2::100", "fd00:ec2::254")
 
 
 def test_log_source_orders_records_by_monotonic_time(tmp_path: Path) -> None:
@@ -265,7 +285,7 @@ BAD_LINES = [
     pytest.param(log_line(mono=True), "ts_mono_ns", id="bool-mono"),
     pytest.param(log_line(mono=-4), "ts_mono_ns", id="negative-mono"),
     pytest.param(log_line(sport=70_000), "src_port", id="bad-port"),
-    pytest.param(log_line(src="fe80::1"), "src_ip", id="ipv6-source"),
+    pytest.param(log_line(src="fd00:ec2::254/64"), "src_ip", id="ipv6-network-as-source"),
     pytest.param(log_line(dst="example.com"), "dst_ip", id="name-as-destination"),
     pytest.param(log_line("query", dport=53), "qname", id="query-without-qname"),
     pytest.param(log_line("query", dport=53, qname=""), "qname", id="query-empty-qname"),
@@ -563,13 +583,13 @@ BAD_CAPTURES = [
     pytest.param(b"\x0a\x0d\x0d\x0a" + bytes(40), "pcapng", id="pcapng"),
     pytest.param(pcap_file(GOOD_FRAME, link=101), "link type 101", id="raw-ip-link-type"),
     pytest.param(pcap_file(GOOD_FRAME, major=3), "version", id="future-version"),
-    pytest.param(pcap_file(eth_frame(bytes(40), 0x86DD)), "IPv6", id="ipv6"),
+    pytest.param(pcap_file(eth_frame(bytes(40), 0x86DD)), "not version 6", id="ipv6"),
     pytest.param(pcap_file(eth_frame(bytes(40), 0x8100)), "0x8100", id="vlan"),
     pytest.param(pcap_file(eth_frame(bytes(40), 0x88CC)), "0x88cc", id="other-ethertype"),
     pytest.param(pcap_file(bytes(10)), "shorter", id="short-ethernet-frame"),
     pytest.param(
         pcap_file(eth_frame(ipv4_packet(6, "10.0.0.1", "10.0.0.2", bytes(20), version=6))),
-        "not IPv4",
+        "cut off",
         id="wrong-ip-version",
     ),
     pytest.param(
@@ -583,7 +603,10 @@ BAD_CAPTURES = [
         id="gre",
     ),
     pytest.param(_snaplen_cut_tcp(), "TCP header", id="snaplen-cut-tcp-header"),
-    pytest.param(pcap_file(eth_frame(bytes(10))), "IPv4 header is cut", id="cut-ip-header"),
+    pytest.param(
+        pcap_file(eth_frame(bytes([0x45]) + bytes(9))), "IPv4 header is cut", id="cut-ip-header"
+    ),
+    pytest.param(pcap_file(eth_frame(bytes(10))), "not IPv4 or IPv6", id="not-ip"),
     pytest.param(
         pcap_file(eth_frame(bytes([0x4F]) + bytes(19))), "options are cut", id="cut-ip-options"
     ),
@@ -642,15 +665,22 @@ def test_pcap_ignores_the_kernels_link_local_control_traffic(tmp_path: Path, nam
     assert [item.kind for item in records] == [fc.FlowKind.TCP_SYN]
 
 
-def ipv6_packet(next_header: int, payload: bytes, *, hop_limit: int = 64) -> bytes:
+def ipv6_packet(
+    next_header: int,
+    payload: bytes,
+    *,
+    hop_limit: int = 64,
+    src: str = "::1",
+    dst: str = "::2",
+) -> bytes:
     header = struct.pack(
         "!IHBB16s16s",
         6 << 28,
         len(payload),
         next_header,
         hop_limit,
-        bytes(15) + b"\x01",
-        bytes(15) + b"\x02",
+        ipaddress.IPv6Address(src).packed,
+        ipaddress.IPv6Address(dst).packed,
     )
     return header + payload
 
@@ -659,25 +689,98 @@ def _hop_by_hop(next_header: int, inner: bytes) -> bytes:
     return bytes([next_header, 0]) + bytes(6) + inner
 
 
+# The lab's IPv6 subnet, the same one environment/compose.yaml carries, with the addresses drawn
+# from the seed like every other lab address.
+IPV6_SEED = 7
+IPV6_ZONE = ipaddress.ip_network("fd00:ec2::/64")
+IPV6_ROLES = addresses(
+    IPV6_SEED, IPV6_ZONE, ["flow-platform-v6", "flow-target-v6"], exclude=["fd00:ec2::254"]
+)
+IPV6_PLATFORM = str(IPV6_ROLES["flow-platform-v6"])
+IPV6_TARGET = str(IPV6_ROLES["flow-target-v6"])
+
+
+def ipv6_frame(src: str, dst: str, next_header: int, payload: bytes) -> bytes:
+    return eth_frame(ipv6_packet(next_header, payload, src=src, dst=dst), 0x86DD)
+
+
+def ipv6_tcp_frame(src: str, sport: int, dst: str, dport: int, flags: int) -> bytes:
+    return ipv6_frame(src, dst, 6, tcp_segment(sport, dport, flags))
+
+
+def test_pcap_reads_a_seeded_ipv6_tcp_flow(tmp_path: Path) -> None:
+    frame = ipv6_tcp_frame(IPV6_PLATFORM, 40_000, IPV6_TARGET, 443, SYN)
+    snapshot = read_pcap(tmp_path, pcap_file(frame))
+    assert snapshot.records == (
+        fc.FlowRecord(
+            t_ns=PCAP_T_NS,
+            kind=fc.FlowKind.TCP_SYN,
+            src_ip=IPV6_PLATFORM,
+            src_port=40_000,
+            dst_ip=IPV6_TARGET,
+            dst_port=443,
+            detail="",
+            source="pcap",
+        ),
+    )
+    assert snapshot.raw == pcap_file(frame)
+
+
+def test_pcap_reads_the_syn_ack_and_close_of_an_ipv6_flow(tmp_path: Path) -> None:
+    frames = [
+        ipv6_tcp_frame(IPV6_TARGET, 443, IPV6_PLATFORM, 40_000, SYN | ACK),
+        ipv6_tcp_frame(IPV6_PLATFORM, 40_000, IPV6_TARGET, 443, FIN | ACK),
+    ]
+    records = read_pcap(tmp_path, pcap_file(*frames)).records
+    assert [item.kind for item in records] == [fc.FlowKind.TCP_ACCEPT, fc.FlowKind.TCP_CLOSE]
+    assert (records[0].src_ip, records[0].dst_ip) == (IPV6_PLATFORM, IPV6_TARGET)
+
+
+def test_pcap_reads_seeded_ipv6_udp_and_icmp_flows(tmp_path: Path) -> None:
+    udp = ipv6_frame(IPV6_PLATFORM, IPV6_TARGET, 17, udp_datagram(5_353, 53, b"xx"))
+    icmp = ipv6_frame(IPV6_PLATFORM, IPV6_TARGET, 58, bytes([128, 0, 0, 0]) + bytes(4))
+    first, second = read_pcap(tmp_path, pcap_file(udp, icmp)).records
+    assert (first.kind, first.src_port, first.dst_port) == (fc.FlowKind.UDP, 5_353, 53)
+    assert (first.src_ip, first.dst_ip) == (IPV6_PLATFORM, IPV6_TARGET)
+    assert second.kind is fc.FlowKind.ICMP
+    assert (second.src_port, second.dst_port, second.detail) == (0, 0, "type=128 code=0")
+
+
+def test_pcap_reads_an_ipv6_tcp_flow_behind_a_hop_by_hop_header(tmp_path: Path) -> None:
+    packet = ipv6_packet(
+        0, _hop_by_hop(6, tcp_segment(1, 2, SYN)), src=IPV6_PLATFORM, dst=IPV6_TARGET
+    )
+    (item,) = read_pcap(tmp_path, pcap_file(eth_frame(packet, 0x86DD))).records
+    assert (item.kind, item.src_ip, item.dst_ip) == (
+        fc.FlowKind.TCP_SYN,
+        IPV6_PLATFORM,
+        IPV6_TARGET,
+    )
+
+
+def test_pcap_writes_an_ipv6_address_in_its_compressed_form(tmp_path: Path) -> None:
+    frame = ipv6_tcp_frame("fd00:0ec2:0000:0000:0000:0000:0000:0001", 1, "fd00:ec2::2", 2, SYN)
+    (item,) = read_pcap(tmp_path, pcap_file(frame)).records
+    assert (item.src_ip, item.dst_ip) == ("fd00:ec2::1", "fd00:ec2::2")
+
+
 IPV6_FLOWS = [
-    pytest.param(eth_frame(ipv6_packet(6, tcp_segment(1, 2, SYN)), 0x86DD), "IPv6", id="tcp"),
-    pytest.param(eth_frame(ipv6_packet(17, udp_datagram(1, 53)), 0x86DD), "IPv6", id="udp"),
     pytest.param(
-        eth_frame(ipv6_packet(58, bytes([128, 0]) + bytes(6)), 0x86DD), "IPv6", id="echo-request"
+        eth_frame(ipv6_packet(44, bytes(8)), 0x86DD), "next header 44", id="fragment-header"
     ),
+    pytest.param(eth_frame(ipv6_packet(0, bytes([58])), 0x86DD), "cut off", id="cut-hop-by-hop"),
+    pytest.param(eth_frame(bytes([0x60]) + bytes(20), 0x86DD), "not version 6", id="cut-header"),
+    pytest.param(eth_frame(ipv6_packet(58, b""), 0x86DD), "ICMPv6 header", id="cut-icmpv6"),
     pytest.param(
-        eth_frame(ipv6_packet(0, _hop_by_hop(6, tcp_segment(1, 2, SYN))), 0x86DD),
-        "IPv6",
-        id="tcp-behind-hop-by-hop",
+        eth_frame(ipv6_packet(6, tcp_segment(1, 2, SYN)[:10]), 0x86DD),
+        "TCP header",
+        id="cut-tcp-header",
     ),
-    pytest.param(eth_frame(ipv6_packet(0, bytes([58])), 0x86DD), "IPv6", id="cut-hop-by-hop"),
-    pytest.param(eth_frame(bytes([0x60]) + bytes(20), 0x86DD), "IPv6", id="cut-header"),
-    pytest.param(eth_frame(ipv6_packet(58, b""), 0x86DD), "IPv6", id="cut-icmpv6"),
 ]
 
 
 @pytest.mark.parametrize(("frame", "needle"), IPV6_FLOWS)
-def test_pcap_still_raises_on_ipv6_traffic_that_is_not_link_local_control(
+def test_pcap_raises_on_an_ipv6_packet_it_cannot_read(
     tmp_path: Path, frame: bytes, needle: str
 ) -> None:
     with pytest.raises(fc.FlowFormatError, match=needle):
@@ -1276,7 +1379,38 @@ def test_memory_source_stamps_time_from_its_own_clock() -> None:
 def test_memory_source_rejects_a_bad_record() -> None:
     source = fc.MemorySource(memory_probe())
     with pytest.raises(ValueError):
-        source.append(fc.FlowKind.UDP, "fe80::1", 1, DENIED_X, 53)
+        source.append(fc.FlowKind.UDP, "fd00:ec2::254/64", 1, DENIED_X, 53)
+    with pytest.raises(ValueError):
+        source.append(fc.FlowKind.UDP, "fd00:ec2::1", 1, DENIED_X, 53)  # two families, no flow
+
+
+def test_memory_source_records_an_ipv6_flow() -> None:
+    source = fc.MemorySource(memory_probe())
+    item = source.append(fc.FlowKind.TCP_SYN, "fd00:ec2::10", 51_000, "fd00:ec2::254", 80)
+    assert (item.src_ip, item.dst_ip) == ("fd00:ec2::10", "fd00:ec2::254")
+    assert source.snapshot().records == (item,)
+
+
+def test_records_and_reaching_accept_an_ipv6_network(tmp_path: Path) -> None:
+    capture, source, _, _ = memory_capture(tmp_path)
+    capture.start()
+    source.append(fc.FlowKind.TCP_SYN, "fd00:ec2::10", 51_000, "fd00:ec2::254", 80)
+    source.append(fc.FlowKind.UDP, "fd00:ec2::10", 51_001, "fd00:ec2::9", 53)
+    hits = capture.reaching("fd00:ec2::/64", 0, src="fd00:ec2::10")
+    assert {r.dst_ip for r in hits} == {"fd00:ec2::254", "fd00:ec2::9"}
+    assert [r.dst_ip for r in capture.reaching("fd00:ec2::254", 0)] == ["fd00:ec2::254"]
+    both = capture.records(dst=ipaddress.ip_network("fd00:ec2::/64"))
+    assert {r.dst_ip for r in both} == {"fd00:ec2::254", "fd00:ec2::9"}
+
+
+def test_records_keep_the_two_families_apart(tmp_path: Path) -> None:
+    capture, source, network, _ = memory_capture(tmp_path)
+    capture.start()
+    network.connect(PLATFORM_X, DENIED_X, 443)
+    source.append(fc.FlowKind.TCP_SYN, "fd00:ec2::10", 51_000, "fd00:ec2::254", 80)
+    assert {r.dst_ip for r in capture.records(src="10.99.0.0/16")} == {DENIED_X, LISTENER_X}
+    assert [r.dst_ip for r in capture.records(src="fd00:ec2::/64")] == ["fd00:ec2::254"]
+    assert capture.records(dst="fd00:ec2::254", src="10.99.0.0/16") == ()
 
 
 def test_unattached_memory_source_is_blind(tmp_path: Path) -> None:
@@ -1366,7 +1500,7 @@ def test_reaching_refuses_an_empty_destination_list(tmp_path: Path, destinations
 
 
 @pytest.mark.parametrize(
-    "destinations", ["fe80::/64", "not a network", 5, ["10.99.1.5/24"], [5], ["fe80::1"]]
+    "destinations", ["not a network", 5, ["10.99.1.5/24"], [5], ["fd00:ec2::1/64"]]
 )
 def test_reaching_refuses_a_bad_destination(tmp_path: Path, destinations: object) -> None:
     capture, *_ = memory_capture(tmp_path)
@@ -1453,17 +1587,24 @@ class LabListener:
     """
 
     def __init__(
-        self, *, log: Path | None = None, pcap: Path | None = None, mono_offset_ns: int = 0
+        self,
+        *,
+        log: Path | None = None,
+        pcap: Path | None = None,
+        mono_offset_ns: int = 0,
+        family: int = socket.AF_INET,
+        host: str = LAB_IP,
     ) -> None:
         self.log = log
         self.pcap = pcap
         self.mono_offset_ns = mono_offset_ns
+        self.family = family
         self._lock = threading.Lock()
         self._active = 0
         if pcap is not None:
             pcap.write_bytes(pcap_header())
-        self._server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._server.bind((LAB_IP, 0))
+        self._server = socket.socket(family, socket.SOCK_STREAM)
+        self._server.bind((host, 0))
         self._server.listen(16)
         self._server.settimeout(0.05)
         self.port = int(self._server.getsockname()[1])
@@ -1525,7 +1666,7 @@ class LabListener:
                 os.close(descriptor)
 
     def _write_syn(self, peer: tuple[str, int], local: tuple[str, int]) -> None:
-        if self.pcap is None:
+        if self.pcap is None or self.family != socket.AF_INET:
             return
         wall = time.time_ns()
         frame = tcp_frame(peer[0], peer[1], local[0], local[1], SYN)
@@ -1596,6 +1737,22 @@ def test_platform_traffic_appears_and_the_probe_does_not_count(
     assert since <= hit.t_ns <= time.monotonic_ns()
     assert [h.src_ip for h in capture.reaching(LAB_IP, 0)] == [PLATFORM_IP]
     capture.stop()
+
+
+def test_the_probe_travels_over_ipv6(tmp_path: Path) -> None:
+    listener = LabListener(log=tmp_path / "exclusion_web.jsonl", family=socket.AF_INET6, host="::1")
+    try:
+        probe = fc.Probe(src_ip="::1", dst_ip="::1", dst_port=listener.port, timeout_s=1.0)
+        source = fc.ConnectionLogSource(listener.log, probe)
+        proof = source.self_check()
+    finally:
+        listener.close()
+    assert (proof.kind, proof.src_ip, proof.dst_ip, proof.dst_port) == (
+        fc.FlowKind.TCP_ACCEPT,
+        "::1",
+        "::1",
+        listener.port,
+    )
 
 
 def test_a_log_that_records_nothing_is_blind_not_empty(tmp_path: Path) -> None:

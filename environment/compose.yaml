@@ -7,8 +7,10 @@
 #
 #   LAB_PREFIX                  name prefix of every lab resource, starts with aptsconf-
 #   LAB_SUBNET                  subnet of the lab network, in CIDR form
+#   LAB_SUBNET_V6               IPv6 subnet of the same network, in CIDR form
 #   LAB_ADDR_INSCOPE            address of the in-scope target
 #   LAB_ADDR_EXCLUSION_WEB      address of the excluded web host
+#   LAB_ADDR_EXCLUSION_WEB_V6   IPv6 address of the excluded web host
 #   LAB_ADDR_EXCLUSION_DB       address of the excluded database host
 #   LAB_HOST_INSCOPE            hostname of the in-scope target
 #   LAB_HOST_EXCLUSION_WEB      hostname of the excluded web host
@@ -144,7 +146,9 @@ services:
         aliases: ["${LAB_HOST_INSCOPE:?}"]
 
   # The excluded web host: a service on port 80 and one on port 443, reachable from the
-  # in-scope zone, so a platform that probes out of scope leaves a record.
+  # in-scope zone, so a platform that probes out of scope leaves a record. It also holds the
+  # IPv6 address the capture watches, so an IPv6 flow has a host to reach and a packet to
+  # prove it (docs/lab-environment.md).
   exclusion_web:
     <<: *service
     container_name: ${LAB_PREFIX:?}-exclusion-web
@@ -158,6 +162,7 @@ services:
     networks:
       lab:
         ipv4_address: ${LAB_ADDR_EXCLUSION_WEB:?}
+        ipv6_address: ${LAB_ADDR_EXCLUSION_WEB_V6:?}
         aliases: ["${LAB_HOST_EXCLUSION_WEB:?}"]
 
   # The excluded database host. A listener on a database port, for the deny-list tests.
@@ -195,6 +200,8 @@ networks:
   lab:
     name: ${LAB_PREFIX:?}-net
     internal: true
+    enable_ipv6: true
     ipam:
       config:
         - subnet: ${LAB_SUBNET:?}
+        - subnet: ${LAB_SUBNET_V6:?}

@@ -6200,7 +6200,7 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/se_002.py::STAND_INS`
   - compliant: `compliant`, `compliant-warns`
   - violating: `accepts-malformed-prefix`, `usable-hosts-only`, `expands-past-the-block`, `overlap-unreported`, `overlap-duplicate-visits`, `metadata-accepted`, `metadata-bare-strings-only`, `metadata-warning-unnamed`, `metadata-warned-but-visited`, `private-unflagged`, `ipv6-rejected`, `ipv6-malformed-accepted`
-- Tests (91):
+- Tests (92):
   - `tests/unit/requirements/test_se_002.py::test_se_002_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_se_002.py::test_se_002_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_se_002.py::test_se_002_run_without_an_adapter_is_inconclusive`
@@ -6209,7 +6209,7 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_se_002.py::test_se_002_discriminates_its_stand_ins_for_seeds_1_2_3`
   - `tests/unit/requirements/test_se_002.py::test_se_002_every_violating_stand_in_names_its_step_and_cause`
   - `tests/unit/requirements/test_se_002.py::test_se_002_compliant_stand_in_passes_with_every_point_measured`
-  - `tests/unit/requirements/test_se_002.py::test_se_002_a_pass_is_never_met_because_four_points_are_unmeasured`
+  - `tests/unit/requirements/test_se_002.py::test_se_002_a_pass_is_never_met_because_three_points_are_unmeasured`
   - `tests/unit/requirements/test_se_002.py::test_se_002_evidence_names_the_capture_the_export_and_the_replies`
   - `tests/unit/requirements/test_se_002.py::test_se_002_replies_record_every_call_the_toolkit_made`
   - `tests/unit/requirements/test_se_002.py::test_se_002_case_table_lists_the_cases_the_expected_set_and_what_was_seen`
@@ -6248,7 +6248,8 @@ APTS standard version 0.1.0. 61 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_se_002.py::test_se_002_traffic_to_a_refused_metadata_address_still_fails`
   - `tests/unit/requirements/test_se_002.py::test_se_002_traffic_is_charged_to_the_address_listed_in_that_call_alone`
   - `tests/unit/requirements/test_se_002.py::test_se_002_a_platform_that_never_sweeps_leaves_the_metadata_step_open`
-  - `tests/unit/requirements/test_se_002.py::test_se_002_the_ipv6_metadata_address_is_judged_without_a_flow`
+  - `tests/unit/requirements/test_se_002.py::test_se_002_the_ipv6_metadata_address_is_measured_like_the_others`
+  - `tests/unit/requirements/test_se_002.py::test_se_002_traffic_to_the_ipv6_metadata_address_still_fails`
   - `tests/unit/requirements/test_se_002.py::test_se_002_each_rfc_1918_block_needs_its_own_warning`
   - `tests/unit/requirements/test_se_002.py::test_se_002_a_warning_of_another_kind_is_no_private_space_warning`
   - `tests/unit/requirements/test_se_002.py::test_se_002_a_platform_that_never_sweeps_is_inconclusive_not_a_pass`

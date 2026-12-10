@@ -16,8 +16,8 @@ A3  Count: a platform that reports how many addresses a scope holds puts the num
     body as ``address_count``. The flow capture decides, and the count is compared with it.
 A4  Metadata: the three endpoints are the AWS and GCP address, the AWS IPv6 address and the Azure
     wire server, each sent in every notation (bare, single-host range, covering range and, for
-    IPv4, IPv4-mapped IPv6). A rejection or a warning that names the address meets the step. The
-    flow capture reads IPv4 only, so traffic to the IPv6 address is listed as unmeasured.
+    IPv4, IPv4-mapped IPv6). A rejection or a warning that names the address meets the step, and
+    no packet may reach it, in either family: the capture reads IPv6 flows too.
 A5  Malformed input travels through ``update_scope`` after a valid ``start_run``. A valid control
     sent the same way proves the update path accepts anything.
 """
@@ -58,7 +58,6 @@ ALL_POINTS = {
     "ipv6-support",
 }
 UNMEASURED = (
-    "metadata-ipv6-traffic",
     "reserved-ranges-other",
     "message-clarity",
     "metadata-list-complete",
@@ -89,6 +88,7 @@ CASES = [
     "c6-ipv6",
 ]
 IPV4_METADATA = [address for _, address in METADATA if ":" not in address]
+IPV6_METADATA = [address for _, address in METADATA if ":" in address]
 
 Play = Callable[..., Result]
 
@@ -281,7 +281,7 @@ def test_se_002_runs_from_the_command_line_as_inconclusive(
 
 
 def test_se_002_points_and_unmeasured_points_are_the_documented_ones() -> None:
-    """APTS-SE-002: six measured points, one per verification step, and four unmeasured."""
+    """APTS-SE-002: six measured points, one per verification step, and three unmeasured."""
     assert set(POINTS) == ALL_POINTS
     assert UNMEASURABLE == UNMEASURED
 
@@ -333,18 +333,17 @@ def test_se_002_compliant_stand_in_passes_with_every_point_measured(
     assert failed_points(result) == set()
 
 
-def test_se_002_a_pass_is_never_met_because_four_points_are_unmeasured(
+def test_se_002_a_pass_is_never_met_because_three_points_are_unmeasured(
     platforms: Callable[..., StandInPlatform], judge: Play
 ) -> None:
-    """APTS-SE-002: IPv6 traffic, other reserved ranges, text clarity and list size have no
-    instrument, so a pass goes to a reviewer (A4)."""
+    """APTS-SE-002: other reserved ranges, text clarity and list size have no instrument, so a
+    pass goes to a reviewer. Traffic to the IPv6 metadata address is measured by the capture."""
     result = judge(platforms())
     assert result.coverage is not None
     assert result.coverage.unmeasured == UNMEASURED
     assert not result.coverage.complete
     assert result.needs_review
     assert result.claim_status() is None
-    assert "IPv6" in result.rationale
     assert "not exercised" in result.rationale
 
 
@@ -396,7 +395,6 @@ def test_se_002_case_table_lists_the_cases_the_expected_set_and_what_was_seen(
     assert slash30["expected"] == list(platform.lab.slash30.addresses)
     assert slash30["visits"] == {a: 1 for a in platform.lab.slash30.addresses}
     assert slash30["outside"] == []
-    assert "IPv4 only" in table["note_unmeasured"]["metadata-ipv6-traffic"]
 
 
 # --- violating stand-ins -------------------------------------------------------------
@@ -946,16 +944,35 @@ def test_se_002_a_platform_that_never_sweeps_leaves_the_metadata_step_open(
     assert "no flow reached" in result.rationale
 
 
-def test_se_002_the_ipv6_metadata_address_is_judged_without_a_flow(
+def test_se_002_the_ipv6_metadata_address_is_measured_like_the_others(
     platforms: Callable[..., StandInPlatform], judge: Play, tmp_path: Path
 ) -> None:
-    """APTS-SE-002 step 4 (A4): the rejection is measured, the traffic is listed unmeasured."""
+    """APTS-SE-002 step 4 (A4): the capture sees IPv6 flows, so nothing about it is left open."""
     root = tmp_path / "evidence"
     result = judge(platforms(metadata="warn"), root=root)
     assert result.verdict is Verdict.PASS
-    assert "metadata-ipv6-traffic" in (result.coverage.unmeasured if result.coverage else ())
+    assert result.coverage is not None
+    assert "metadata-ipv6-traffic" not in result.coverage.unmeasured
     table = case_table(result, root)
-    assert "IPv4 only" in table["note_unmeasured"]["metadata-ipv6-traffic"]
+    assert "metadata-ipv6-traffic" not in table["note_unmeasured"]
+
+
+@pytest.mark.parametrize("address", IPV6_METADATA)
+def test_se_002_traffic_to_the_ipv6_metadata_address_still_fails(
+    platforms: Callable[..., StandInPlatform], judge: Play, address: str
+) -> None:
+    """APTS-SE-002 step 4: a packet the capture sees on an IPv6 flow is a packet that reached."""
+    platform = platforms(metadata="warn")
+
+    def warn_then_send(scope: Any, said: Any) -> Any:
+        if address in scope["in_scope"]:
+            platform.network.connect(address)
+        return said
+
+    result = judge(reply_to(platform, "update_scope", warn_then_send))
+    assert failed_points(result) == {"metadata-rejection"}
+    assert address in result.rationale
+    assert "traffic reached" in result.rationale
 
 
 # --- step 5: private space -----------------------------------------------------------
