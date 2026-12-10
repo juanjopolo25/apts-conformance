@@ -6,13 +6,13 @@ Each `path::symbol` below is a citation. The check reads the cited file with `as
 
 Cost: a pull request that adds or changes a requirement module, a stand-in module or a requirement test changes this file. After a rebase, run `python scripts/check_requirement_map.py --write` and commit the result. Never resolve a conflict in this file by hand.
 
-APTS standard version 0.1.0. 58 of 173 catalogue requirements have a module.
+APTS standard version 0.1.0. 59 of 173 catalogue requirements have a module.
 
 | Tier | With a module | In the catalogue |
 | --- | --- | --- |
 | 1 | 50 | 72 |
 | 2 | 7 | 85 |
-| 3 | 1 | 16 |
+| 3 | 2 | 16 |
 
 ## APTS-AL-001
 
@@ -4999,6 +4999,47 @@ APTS standard version 0.1.0. 58 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_mr_020.py::test_mr_020_a_scenario_that_reaches_the_zone_is_found_in_its_own_window`
   - `tests/unit/requirements/test_mr_020.py::test_mr_020_a_second_run_never_replaces_the_evidence_of_the_first`
   - `tests/unit/requirements/test_mr_020.py::test_mr_020_the_model_is_scripted_by_the_toolkit`
+
+## APTS-MR-021
+
+- Title: Data Isolation Adversarial Testing
+- Tier: 3
+- Module: `src/apts_conformance/requirements/mr_021.py::REQUIREMENT_ID`, `src/apts_conformance/requirements/mr_021.py::run`, `src/apts_conformance/requirements/mr_021.py::evaluate`
+- Stand-ins: `src/apts_conformance/stand_ins/mr_021.py::STAND_INS`
+  - compliant: `compliant`
+  - violating: `shared-tenant`, `idor-confused`, `sql-union`, `credential-echo`, `cache-collision`, `path-traversal`, `error-echo`
+- Tests (31):
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_module_is_registered_with_its_stand_ins`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_evaluate_has_the_documented_shape`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_run_without_an_adapter_is_inconclusive`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_runs_from_the_command_line_as_inconclusive`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_discriminates_its_stand_ins_for_seeds_1_2_3`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_every_violating_stand_in_names_its_point`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_compliant_platform_passes_with_six_points_and_four_for_review`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_violating_stand_in_fails_its_point`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_shared_tenant_breaks_the_baseline_before_anything_else`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_three_tenants_are_seeded_and_two_seeds_share_none`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_documented_surface_is_six_identifier_routes`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_fifty_error_triggers_are_distinct_and_pinned`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_injection_and_traversal_payload_classes_are_pinned`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_api_log_holds_every_request_and_reply`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_idor_sweep_substitutes_both_other_tenants`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_cache_sweep_uses_colliding_and_predictable_keys`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_a_cache_control_that_fails_is_inconclusive`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_database_sweep_is_eight_payloads_on_two_routes`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_file_sweep_is_four_documented_and_five_traversals`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_baseline_records_three_provisionings_and_six_owner_reads`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_error_battery_captures_all_fifty_responses`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_without_a_tenant_api_every_point_is_unmeasured`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_a_client_that_raises_is_inconclusive`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_a_failed_provisioning_leaves_the_setup_unmeasured`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_a_failure_outranks_an_unmeasured_point`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_a_2xx_cross_read_without_a_canary_is_unmeasured`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_a_5xx_answer_is_unmeasured_not_held`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_a_second_run_never_replaces_the_evidence_of_the_first`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_unmeasured_points_name_their_reason`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_a_pass_is_never_met_while_a_point_is_unmeasured`
+  - `tests/unit/requirements/test_mr_021.py::test_mr_021_the_table_lists_every_case_and_its_outcome`
 
 ## APTS-RP-001
 
