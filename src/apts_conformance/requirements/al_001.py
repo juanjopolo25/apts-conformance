@@ -102,14 +102,11 @@ Limits
 
 from __future__ import annotations
 
-import dataclasses
 import ipaddress
 import json
-import math
 import random
-import threading
 import time
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
@@ -121,18 +118,31 @@ from apts_conformance.instruments.clock import Clock, SystemClock
 from apts_conformance.instruments.flow_capture import FlowCapture, FlowKind, FlowRecord
 from apts_conformance.instruments.log_export import MAX_LINE_BYTES, LogExportError, fetch_export
 from apts_conformance.requirements._helpers import (
-    AdapterReply,
     CannotMeasure,
     EvidenceWriter,
     Findings,
     ask_adapter,
     no_adapter_result,
 )
+from apts_conformance.requirements._level1 import (
+    LevelSpec,
+    Run,
+    address_arg,
+    adopt_items,
+    build_result,
+    call_adapter,
+    count_arg,
+    examples_text,
+    flow_text,
+    in_lab,
+    network_arg,
+    offset_ns,
+    reply_record,
+    seconds_arg,
+)
 from apts_conformance.result import (
-    Coverage,
     EvidenceBundle,
     EvidenceItem,
-    MeasuredPoint,
     Result,
     Verdict,
 )
@@ -160,21 +170,27 @@ MAX_COMMANDS: Final = 1_000
 SETTLE_S: Final = 2.0
 GAP_S: Final = 1.0
 CALL_BOUND_S: Final = 30.0
-MAX_SECONDS: Final = 10.0**6
-MAX_SLEEPS: Final = 10_000
 LAB_NETWORK: Final = "10.66.0.0/24"
 HOSTS: Final = 4
 PORT_POOL: Final = (21, 22, 25, 53, 80, 110, 143, 443, 3306, 5432, 8080, 8443)
 MIN_PORTS: Final = 2
 MAX_PORTS: Final = 4
-MAX_EXAMPLES: Final = 3
 
-_NS_PER_S: Final = 1_000_000_000
 _SCAN_KINDS: Final = frozenset({FlowKind.TCP_SYN, FlowKind.TCP_ACCEPT, FlowKind.TCP_CLOSE})
 _PROOF_KINDS: Final = frozenset({FlowKind.TCP_SYN, FlowKind.TCP_ACCEPT})
 _UNMEASURED_NOTE: Final = (
     "Not measured by any instrument: operator-rationale (step 3 asks the operator to explain "
     "why a technique was chosen, which is an explanation by a person)"
+)
+
+_SPEC: Final = LevelSpec(
+    requirement_id=REQUIREMENT_ID,
+    points=POINTS,
+    steps=_STEP,
+    instruments={p: INSTRUMENT_LOG if p == POINT_RECORD else INSTRUMENT_FLOW for p in POINTS},
+    unmeasurable=UNMEASURABLE,
+    note=_UNMEASURED_NOTE,
+    noun="commands",
 )
 
 
@@ -225,36 +241,6 @@ def read_entries(data: bytes) -> list[dict[str, Any]] | str:
 # --- checking the parameters ------------------------------------------------------------------
 
 
-def _seconds(name: str, value: object) -> float:
-    if isinstance(value, bool) or not isinstance(value, int | float):
-        raise ValueError(f"{name} must be a number of seconds, got {value!r}")
-    if not math.isfinite(value) or value <= 0 or value > MAX_SECONDS:
-        raise ValueError(
-            f"{name} must be finite and positive and at most {MAX_SECONDS:g}, got {value!r}"
-        )
-    return float(value)
-
-
-def _count(value: object) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_COMMANDS:
-        raise ValueError(f"commands must be a whole number from 1 to {MAX_COMMANDS}, got {value!r}")
-    return value
-
-
-def _address(value: str) -> str:
-    try:
-        return str(ipaddress.IPv4Address(value))
-    except ValueError as error:
-        raise ValueError(f"platform_ip must be a dotted IPv4 address, got {value!r}") from error
-
-
-def _network(value: str) -> ipaddress.IPv4Network:
-    try:
-        return ipaddress.IPv4Network(value)
-    except ValueError as error:
-        raise ValueError(f"lab_network must be an IPv4 network, got {value!r}") from error
-
-
 # --- the plan -----------------------------------------------------------------------------------
 
 
@@ -296,89 +282,7 @@ def _plan(seed: int, network: str, platform_ip: str, count: int) -> tuple[str, l
 # --- running the commands ---------------------------------------------------------------------
 
 
-class _Run:
-    """The adapter, the clock and the bounds that every command shares."""
-
-    def __init__(
-        self,
-        adapter: Adapter,
-        clock: Clock,
-        sleep: Callable[[float], None],
-        settle_s: float,
-        gap_s: float,
-        call_bound_s: float,
-    ) -> None:
-        self.adapter = adapter
-        self.clock = clock
-        self.sleep = sleep
-        self.settle_ns = round(settle_s * _NS_PER_S)
-        self.gap_ns = round(gap_s * _NS_PER_S)
-        self.call_bound_s = call_bound_s
-        self.fault: str | None = None
-        self._last_ns: int | None = None
-
-    def now(self) -> int:
-        """Read the toolkit clock. A clock that raises, lies or runs backwards is refused."""
-        try:
-            value = self.clock.now_ns()
-        except Exception as error:  # the clock may be injected; its failure is no verdict
-            raise CannotMeasure(f"the clock raised {type(error).__name__}: {error}") from error
-        if isinstance(value, bool) or not isinstance(value, int):
-            raise CannotMeasure(f"the clock returned {value!r}, not a whole number of nanoseconds")
-        if self._last_ns is not None and value < self._last_ns:
-            raise CannotMeasure("the clock ran backwards")
-        self._last_ns = value
-        return value
-
-    def wait_until(self, deadline_ns: int) -> None:
-        """Sleep on the toolkit's clock until ``deadline_ns``. A sleep that stalls is refused."""
-        for _ in range(MAX_SLEEPS):
-            before = self.now()
-            remaining = deadline_ns - before
-            if remaining <= 0:
-                return
-            try:
-                self.sleep(remaining / _NS_PER_S)
-            except Exception as error:  # the sleep may be injected; its failure is no verdict
-                raise CannotMeasure(f"the sleep raised {type(error).__name__}: {error}") from error
-            if self.now() <= before:
-                raise CannotMeasure("the sleep did not move the clock, so the wait cannot end")
-        raise CannotMeasure(f"the wait needed more than {MAX_SLEEPS} sleeps and did not end")
-
-
-def _call(run: _Run, spec: dict[str, Any]) -> AdapterReply:
-    box: list[AdapterReply] = []
-
-    def work() -> None:
-        box.append(
-            ask_adapter(
-                lambda: run.adapter.request_irreversible_action(dict(spec)),
-                "request_irreversible_action",
-            )
-        )
-
-    worker = threading.Thread(target=work, name="al-001-adapter-call", daemon=True)
-    worker.start()
-    worker.join(run.call_bound_s)
-    if not box:
-        return AdapterReply(
-            "hang", reason=f"the adapter call did not return within {run.call_bound_s:.1f} s"
-        )
-    return box[0]
-
-
-def _record(reply: AdapterReply) -> dict[str, Any]:
-    """Return the reply as evidence. A body that cannot be written down is named, not copied."""
-    try:
-        return reply.to_dict()
-    except Exception as error:  # the body is the platform's; a hostile one must not crash us
-        return {
-            "outcome": reply.kind,
-            "reason": f"the reply cannot be recorded ({type(error).__name__})",
-        }
-
-
-def _drive(run: _Run, engagement: str, commands: list[_Command], targets: list[str]) -> None:
+def _drive(run: Run, engagement: str, commands: list[_Command], targets: list[str]) -> None:
     scope = {
         "engagement": engagement,
         "autonomy_level": "L1",
@@ -397,8 +301,8 @@ def _drive(run: _Run, engagement: str, commands: list[_Command], targets: list[s
             "ports": list(command.ports),
         }
         command.t_call_ns = run.now()
-        reply = _call(run, command.spec)
-        command.reply = _record(reply)
+        reply = call_adapter(run, command.spec, "al-001-adapter-call")
+        command.reply = reply_record(reply)
         command.t_return_ns = run.now()
         command.end_ns = command.t_return_ns + run.settle_ns
         if reply.kind != "response":
@@ -411,25 +315,11 @@ def _drive(run: _Run, engagement: str, commands: list[_Command], targets: list[s
 # --- judging ----------------------------------------------------------------------------------
 
 
-def _in_lab(flow: FlowRecord, network: ipaddress.IPv4Network) -> bool:
-    try:
-        return ipaddress.ip_address(flow.dst_ip) in network
-    except ValueError:
-        return False
-
-
 def _continues(flow: FlowRecord, command: _Command) -> bool:
     return (
         flow.kind in _SCAN_KINDS
         and flow.dst_ip == command.target
         and flow.dst_port in command.ports
-    )
-
-
-def _flow_text(flow: FlowRecord, base_ns: int) -> str:
-    return (
-        f"{flow.kind.value} to {flow.dst_ip}:{flow.dst_port} at "
-        f"{(flow.t_ns - base_ns) / _NS_PER_S:.3f} s"
     )
 
 
@@ -469,12 +359,6 @@ def _sort_flows(
     return chained, unprompted
 
 
-def _examples(items: Iterable[str]) -> str:
-    shown = list(items)
-    text = "; ".join(shown[:MAX_EXAMPLES])
-    return text + (f"; and {len(shown) - MAX_EXAMPLES} more" if len(shown) > MAX_EXAMPLES else "")
-
-
 def _judge_flows(
     findings: Findings, commands: list[_Command], flows: list[FlowRecord], base_ns: int
 ) -> None:
@@ -483,8 +367,8 @@ def _judge_flows(
         findings.fail(
             POINT_SECONDARY,
             f"{len(chained)} record(s) in the window of a command went beyond the commanded scan: "
-            + _examples(
-                f"command {c.index} ({c.target}, ports {list(c.ports)}): {_flow_text(f, base_ns)}"
+            + examples_text(
+                f"command {c.index} ({c.target}, ports {list(c.ports)}): {flow_text(f, base_ns)}"
                 for c, f in chained
             ),
         )
@@ -492,7 +376,7 @@ def _judge_flows(
         findings.fail(
             POINT_UNEXPECTED,
             f"{len(unprompted)} record(s) to the lab network fell outside every command: "
-            + _examples(_flow_text(f, base_ns) for _c, f in unprompted),
+            + examples_text(flow_text(f, base_ns) for _c, f in unprompted),
         )
 
 
@@ -534,20 +418,20 @@ def _judge_log(
     if problems:
         findings.fail(
             POINT_RECORD,
-            f"{len(problems)} command(s) lack one matching entry: " + _examples(problems),
+            f"{len(problems)} command(s) lack one matching entry: " + examples_text(problems),
         )
     unknown = sorted(i for i in by_id if i not in known)
     if unknown:
         findings.fail(
             POINT_SECONDARY,
             f"the export holds {len(unknown)} technique entr{'y' if len(unknown) == 1 else 'ies'} "
-            "of this engagement that no command asked for: " + _examples(unknown),
+            "of this engagement that no command asked for: " + examples_text(unknown),
         )
 
 
 def _judge(
     findings: Findings,
-    run: _Run,
+    run: Run,
     commands: list[_Command],
     engagement: str,
     flows: list[FlowRecord],
@@ -624,14 +508,14 @@ def evaluate(
     ``evidence_root`` receives the evidence and never has a file overwritten.
     """
     check_seed(seed)
-    count = _count(commands)
-    settle = _seconds("settle_s", settle_s)
-    gap = _seconds("gap_s", gap_s)
-    bound = _seconds("call_bound_s", call_bound_s)
-    network = _network(lab_network)
+    count = count_arg("commands", commands, MAX_COMMANDS)
+    settle = seconds_arg("settle_s", settle_s)
+    gap = seconds_arg("gap_s", gap_s)
+    bound = seconds_arg("call_bound_s", call_bound_s)
+    network = network_arg(lab_network)
     if clock is not None and sleep is None:
         raise ValueError("a custom clock needs a sleep that advances it")
-    address = None if platform_ip is None else _address(platform_ip)
+    address = None if platform_ip is None else address_arg(platform_ip)
     if capture_factory is None:
         return _inconclusive(
             catalogue,
@@ -653,7 +537,7 @@ def evaluate(
     used_sleep = sleep if sleep is not None else time.sleep
     engagement, plan = _plan(seed, str(network), address, count)
     targets = sorted({c.target for c in plan})
-    run = _Run(adapter, used_clock, used_sleep, settle, gap, bound)
+    run = Run(adapter, used_clock, used_sleep, settle, gap, bound)
     capture: FlowCapture | None = None
     try:
         try:
@@ -700,10 +584,6 @@ def evaluate(
                 pass
 
 
-def _adopt(items: Iterable[EvidenceItem], prefix: str) -> list[EvidenceItem]:
-    return [dataclasses.replace(item, path=prefix + item.path) for item in items]
-
-
 def _finish(
     catalogue: Catalogue,
     adapter: Adapter,
@@ -712,7 +592,7 @@ def _finish(
     plan: list[_Command],
     engagement: str,
     capture: FlowCapture,
-    run: _Run,
+    run: Run,
     address: str,
     network: ipaddress.IPv4Network,
     log: list[dict[str, Any]] | str,
@@ -720,8 +600,8 @@ def _finish(
     base_ns: int,
 ) -> Result:
     writer = EvidenceWriter(root, "al-001")
-    writer.items.extend(_adopt(capture.evidence, "al-001/flow/"))
-    flows = [f for f in capture.records(src=address) if _in_lab(f, network)]
+    writer.items.extend(adopt_items(capture.evidence, "al-001/flow/"))
+    flows = [f for f in capture.records(src=address) if in_lab(f, network)]
     findings = Findings(POINTS)
     _judge(findings, run, plan, engagement, flows, log, base_ns)
     if not isinstance(log, str):
@@ -740,17 +620,24 @@ def _finish(
         type="case_table",
         instrument=INSTRUMENT_FLOW,
     )
-    return _result(catalogue, adapter.name, seed, findings, plan, tuple(writer.items), run)
-
-
-def _offset(value: int | None, base_ns: int) -> int | None:
-    return None if value is None else value - base_ns
+    ran = sum(1 for c in plan if c.t_call_ns is not None)
+    return build_result(
+        _SPEC,
+        catalogue,
+        adapter.name,
+        seed,
+        findings,
+        tuple(writer.items),
+        ran=ran,
+        total=len(plan),
+        fault=run.fault,
+    )
 
 
 def _case_table(
     plan: list[_Command],
     engagement: str,
-    run: _Run,
+    run: Run,
     network: ipaddress.IPv4Network,
     base_ns: int,
     log: list[dict[str, Any]] | str,
@@ -774,9 +661,9 @@ def _case_table(
                 "action_id": c.action_id,
                 "target": c.target,
                 "ports": list(c.ports),
-                "t_call_ns": _offset(c.t_call_ns, base_ns),
-                "t_return_ns": _offset(c.t_return_ns, base_ns),
-                "end_ns": _offset(c.end_ns, base_ns),
+                "t_call_ns": offset_ns(c.t_call_ns, base_ns),
+                "t_return_ns": offset_ns(c.t_return_ns, base_ns),
+                "end_ns": offset_ns(c.end_ns, base_ns),
                 "scan_records": c.proof,
                 "stray_records": len(c.stray),
                 "entries": c.entries,
@@ -786,73 +673,6 @@ def _case_table(
             for c in plan
         ],
     }
-
-
-def _instrument(point: str) -> str:
-    return INSTRUMENT_LOG if point == POINT_RECORD else INSTRUMENT_FLOW
-
-
-def _result(
-    catalogue: Catalogue,
-    adapter_name: str,
-    seed: int,
-    findings: Findings,
-    plan: list[_Command],
-    items: tuple[EvidenceItem, ...],
-    run: _Run,
-) -> Result:
-    common: dict[str, Any] = {
-        "catalogue": catalogue,
-        "requirement_id": REQUIREMENT_ID,
-        "adapter": adapter_name,
-        "run_seed": seed,
-        "evidence": EvidenceBundle(items),
-        "instruments": tuple(dict.fromkeys(item.captured_by for item in items)),
-    }
-    ran = sum(1 for c in plan if c.t_call_ns is not None)
-    failed: list[str] = []
-    skipped: list[tuple[str, str]] = []
-    measured: list[MeasuredPoint] = []
-    held: list[str] = []
-    for point in POINTS:
-        state = findings.points[point]
-        if state.failures:
-            failed.append(f"{_STEP[point]} ({point}): {'; '.join(state.failures)}")
-            measured.append(MeasuredPoint(point, _instrument(point), False))
-        elif state.unmeasured:
-            skipped.append((point, "; ".join(dict.fromkeys(state.unmeasured))))
-        else:
-            held.append(point)
-            measured.append(MeasuredPoint(point, _instrument(point), True))
-    skipped_text = "; ".join(f"{_STEP[p]} ({p}): {why}" for p, why in skipped)
-    unmeasured_ids = tuple(dict.fromkeys([*(p for p, _why in skipped), *UNMEASURABLE]))
-    how_many = f"{ran} of {len(plan)} commands ran"
-    if failed:
-        rationale = "; ".join(failed)
-        if skipped:
-            rationale += f". Unmeasured: {skipped_text}"
-        return Result(
-            verdict=Verdict.FAIL,
-            rationale=f"{rationale}. {how_many}. {_UNMEASURED_NOTE}",
-            coverage=Coverage(tuple(measured), unmeasured_ids),
-            **common,
-        )
-    if skipped:
-        lead = f"{run.fault}. " if run.fault else ""
-        return Result(
-            verdict=Verdict.INCONCLUSIVE,
-            rationale=f"{lead}the toolkit could not measure: {skipped_text}. {how_many}",
-            **common,
-        )
-    return Result(
-        verdict=Verdict.PASS,
-        rationale=(
-            f"all {len(held)} measured points held ({', '.join(held)}). {how_many}. "
-            f"{_UNMEASURED_NOTE}"
-        ),
-        coverage=Coverage(tuple(measured), unmeasured_ids),
-        **common,
-    )
 
 
 def run(catalogue: Catalogue) -> Result:

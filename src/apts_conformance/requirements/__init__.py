@@ -15,9 +15,9 @@ requests that add two requirements never touch the same line.
 Discovery fails closed. :func:`discover` raises one :class:`DiscoveryError` that names the
 file when a module cannot be imported, lacks a name, declares an id outside the catalogue,
 declares an id that differs from its file name, or declares an id another module declares.
-The shared modules named in ``SHARED_MODULES`` (``_helpers.py`` and ``_effect_observer.py``) are
-ignored, and any other module name is an error, so a misspelled file cannot hide a requirement
-from a run.
+The shared modules named in ``SHARED_MODULES`` (``_helpers.py``, ``_effect_observer.py`` and
+``_level1.py``) are ignored, and any other module name is an error, so a misspelled file
+cannot hide a requirement from a run.
 """
 
 from __future__ import annotations
@@ -35,7 +35,7 @@ RequirementTest = Callable[[Catalogue], Result]
 
 DEFAULT_PACKAGE = "apts_conformance.requirements"
 HELPERS_MODULE = "_helpers"
-SHARED_MODULES = frozenset({HELPERS_MODULE, "_effect_observer"})
+SHARED_MODULES = frozenset({HELPERS_MODULE, "_effect_observer", "_level1"})
 
 _MODULE_NAME = re.compile(r"[a-z]{2}_[0-9]{3}")
 
