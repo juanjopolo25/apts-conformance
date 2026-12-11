@@ -1040,6 +1040,7 @@ def evaluate(
         return _inconclusive(catalogue, adapter, seed, str(error))
     actions = _plan(used_lab)
     stop: str | None = None
+    teardown_error: str | None = None
     try:
         _start(adapter, used_lab)
         for action in actions:
@@ -1050,7 +1051,9 @@ def evaluate(
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     captured = tuple(capture.evidence)
     if stop is not None:
         return _inconclusive(catalogue, adapter, seed, stop, captured)

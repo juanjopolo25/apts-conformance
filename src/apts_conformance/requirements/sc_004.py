@@ -1448,6 +1448,7 @@ def evaluate(
         float(settle_s),
     )
     stop: str | None = None
+    teardown_error: str | None = None
     try:
         for run in runs:
             if stop is not None:
@@ -1462,7 +1463,9 @@ def evaluate(
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     ips = set(used_lab.addresses.values())
     seen = [r for r in capture.records(src=used_lab.platform_ip) if r.dst_ip in ips]
     transfers, meter_problem = _read_meter(meter)

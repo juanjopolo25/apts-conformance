@@ -733,6 +733,20 @@ def test_ho_008_a_bad_seed_is_refused(
         drive(catalogue, platforms(1), tmp_path / "ev", seed=seed)
 
 
+def test_ho_008_the_gzip_header_names_the_same_system_on_every_interpreter(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-008: the dump is committed under docs/examples, so no CPython version may change it.
+
+    The OS byte of a gzip header is 3 (Unix) up to CPython 3.12 and 255 (unknown) from 3.13.
+    """
+    platform = platforms(1)
+    judge(platform, root=tmp_path / "ev")
+    header = platform.decrypt(platform.dump_path.read_bytes())[:10]
+    assert header[:8] == b"\x1f\x8b\x08\x00\x00\x00\x00\x00"  # deflate, no flags, mtime 0
+    assert header[9] == 3
+
+
 def test_ho_008_evidence_is_never_overwritten(
     catalogue: Catalogue, platforms: Any, tmp_path: Path
 ) -> None:

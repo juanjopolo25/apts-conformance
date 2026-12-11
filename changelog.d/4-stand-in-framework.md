@@ -1,3 +1,0 @@
-Added
-
-- `apts_conformance.stand_ins` adds the stand-in framework. A frozen `StandIn` is compliant or violating, and a violating one names the verification point it breaks (`violates`) and a phrase the test's rationale must contain (`expected_cause`). `discover_stand_ins()` reads the `STAND_INS` tuple of every `<domain>_<number>.py` module and raises one error that names the file when a module cannot be imported, lacks the tuple, declares an id outside the catalogue or one that differs from its file name, repeats a name, or lacks a compliant or a violating stand-in. The test helper `assert_discriminates` runs a requirement test on every stand-in for three seeds and demands `pass` for the compliant one and `fail`, for the stated cause, for each violating one. Closes #4.

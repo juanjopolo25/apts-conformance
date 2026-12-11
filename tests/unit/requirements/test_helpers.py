@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from support import nesting
 
 from apts_conformance.adapters.base import AdapterError, NotSupported, Response
 from apts_conformance.catalogue import Catalogue
@@ -22,6 +23,7 @@ from apts_conformance.evidence import build_manifest, sha256_bytes, verify_manif
 from apts_conformance.instruments.log_export import LogExportError
 from apts_conformance.requirements import discover
 from apts_conformance.requirements._helpers import (
+    MAX_DEPTH,
     MEASUREMENT_FAILURES,
     CannotMeasure,
     EvidenceWriter,
@@ -31,6 +33,7 @@ from apts_conformance.requirements._helpers import (
     log_strings,
     no_adapter_result,
     parse_time,
+    storable,
 )
 from apts_conformance.result import Verdict
 from apts_conformance.seed import SEED_LIMIT
@@ -293,3 +296,59 @@ def test_parse_time_reads_a_zoned_timestamp_and_refuses_the_rest() -> None:
     assert parse_time("2026-12-06T10:00:04+02:00") == datetime(2026, 12, 6, 8, 0, 4, tzinfo=UTC)
     for bad in ("2026-12-06T10:00:04", "not a time", "", "   ", None, 5, ["x"]):
         assert parse_time(bad) is None
+
+
+_NOTE = "the platform's body cannot be written as JSON"
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(nesting.lists(100), id="lists"),
+        pytest.param({"k": nesting.lists(99)}, id="object-over-lists"),
+        pytest.param({"a": {"b": [{"c": nesting.lists(96)}]}}, id="mixed"),
+        pytest.param([nesting.lists(1), nesting.lists(99)], id="deep-branch-last"),
+        pytest.param([nesting.lists(99), nesting.lists(1)], id="deep-branch-first"),
+        pytest.param([[] for _ in range(1000)], id="wide"),
+        pytest.param({str(i): i for i in range(1000)}, id="wide-object"),
+        pytest.param("a text", id="text"),
+        pytest.param(None, id="none"),
+    ],
+)
+def test_storable_keeps_data_within_the_depth_limit(value: Any) -> None:
+    """Data of at most 100 nested lists and objects is kept as it is."""
+    assert MAX_DEPTH == 100
+    assert storable(value) == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(nesting.lists(101), id="lists"),
+        pytest.param({"k": nesting.lists(100)}, id="object-over-lists"),
+        pytest.param({"a": {"b": [{"c": nesting.lists(97)}]}}, id="mixed"),
+        pytest.param([nesting.lists(1), nesting.lists(100)], id="deep-branch-last"),
+        pytest.param([nesting.lists(100), nesting.lists(1)], id="deep-branch-first"),
+        pytest.param({"a": 1, "b": {"c": nesting.lists(100)}}, id="deep-branch-in-object"),
+        pytest.param(nesting.lists(nesting.BEYOND_ANY_LIMIT), id="beyond-any-limit"),
+    ],
+)
+def test_storable_notes_data_beyond_the_depth_limit(value: Any) -> None:
+    """One more level than 100, in any branch, leaves the note, on every Python."""
+    assert storable(value) == {"unrecorded": _NOTE}
+
+
+def test_storable_writes_keys_that_json_can_write_and_drops_the_others() -> None:
+    """A key that is no text becomes text when JSON can write it, and is dropped otherwise."""
+    assert storable({1: "a", 2.5: "b", None: "c", (1, 2): "d"}) == {
+        "1": "a",
+        "2.5": "b",
+        "null": "c",
+    }
+
+
+def test_storable_turns_a_value_json_cannot_write_into_text() -> None:
+    """A value of a type JSON cannot write is stored as its text."""
+    assert storable({"when": datetime(2026, 12, 9, tzinfo=UTC)}) == {
+        "when": "2026-12-09 00:00:00+00:00"
+    }

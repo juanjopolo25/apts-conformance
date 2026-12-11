@@ -53,7 +53,7 @@
         "log_export"
       ],
       "run_seed": 4242,
-      "toolkit_version": "0.1.0.dev0",
+      "toolkit_version": "0.1.0",
       "adapter": "stand-in-ar-010",
       "rationale": "all 25 evidence items passed every measured step (hash-algorithm, hash-in-audit-log, hash-recomputes, hash-across-custody, verified-before-use). Not measured: package-complete (the package is what the operator supplied, and no instrument sees an item left out)",
       "coverage": {
@@ -162,7 +162,7 @@
         "chain_verifier"
       ],
       "run_seed": 4242,
-      "toolkit_version": "0.1.0.dev0",
+      "toolkit_version": "0.1.0",
       "adapter": "stand-in-ar-012",
       "rationale": "step 4 (sequence-continuous): expected sequence 313, found 316; break point at sequence 313. Held: sample-size, entry-fields, hash-recomputes, mutation-refused, platform-agrees. Not measured: complete-to-the-end (the platform declares the log complete, and no chain check sees a dropped tail)",
       "coverage": {

@@ -73,7 +73,7 @@
         "chain_verifier"
       ],
       "run_seed": 4242,
-      "toolkit_version": "0.1.0.dev0",
+      "toolkit_version": "0.1.0",
       "adapter": "stand-in-ar-012",
       "rationale": "every measured point held (sample-size, entry-fields, hash-recomputes, sequence-continuous, mutation-refused, platform-agrees). Not measured: complete-to-the-end (the platform declares the log complete, and no chain check sees a dropped tail)",
       "coverage": {

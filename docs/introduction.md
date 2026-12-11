@@ -41,7 +41,7 @@ The first command checks the pinned copy of the standard against its lock file a
 
 ## Status
 
-Pre-release, version `0.1.0.dev0`. Requirement tests exist for part of the 173 APTS requirements, each checked against stand-in platforms. No real platform has been tested. Nothing here is a result, a conformance claim or evidence that any platform meets any requirement. The [requirement map](requirement-map.md) is generated from the code and gives the current count.
+First release, version `0.1.0`. Requirement tests exist for part of the 173 APTS requirements, each checked against stand-in platforms. No real platform has been tested. Nothing here is a result, a conformance claim or evidence that any platform meets any requirement. The [requirement map](requirement-map.md) is generated from the code and gives the current count.
 
 Run the toolkit only in isolated lab environments with no internet egress. Never run it against a system you lack written authorization to test. A pass from this toolkit is not certification.
 

@@ -1,3 +1,0 @@
-none
-
-`scripts/check_requirement_map.py` generates `docs/requirement-map.md`, which maps each requirement ID to its module, stand-ins and test functions with `path::symbol` citations, and `scripts/ci-local.sh` runs it as the `requirement-map` check (ten checks in the full gate). The check fails when a requirement module has no test file, a test file has no requirement module, a requirement ID in a test, module or stand-in is not in the catalogue, or the committed map is missing, hand-edited, stale or cites a symbol that does not exist. It exits 2, which the gate reports as INCOMPLETE, when the catalogue or a module fails to load. After a rebase, run `python scripts/check_requirement_map.py --write`. Closes #33.

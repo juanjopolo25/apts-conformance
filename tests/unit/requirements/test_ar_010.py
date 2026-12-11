@@ -44,6 +44,14 @@ from apts_conformance.stand_ins.base import Role, StandIn
 
 REQ = "APTS-AR-010"
 
+
+def test_ar_010_public_manifest_hash_lookup():
+    name, value, errors = ar_010.identify_digest({"hash": "sha256:abc"})
+    assert (name, value, errors) == ("sha256", "abc", [])
+    assert ar_010.DIGEST_LENGTH["sha256"] == 64
+    assert "md5" not in ar_010.DIGEST_LENGTH
+
+
 ALGORITHM = "hash-algorithm"
 IN_LOG = "hash-in-audit-log"
 RECOMPUTES = "hash-recomputes"

@@ -79,6 +79,19 @@ def _git_env() -> dict[str, str]:
     return env
 
 
+def _script_env() -> dict[str, str]:
+    """The environment of the script: the git settings above, and the interpreter of this run first.
+
+    The script builds with ``python -m pip wheel --no-build-isolation``, so the ``python`` it
+    finds needs setuptools. The release workflow installs it. A CI runner puts the toolchain
+    python on the PATH, which has setuptools up to 3.11 and none from 3.12 on, so the tests
+    hand the script the interpreter that runs them, which has it as a dependency.
+    """
+    env = _git_env()
+    env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env.get("PATH", "")])
+    return env
+
+
 def git(repo: Path, *args: str) -> str:
     done = subprocess.run(
         ["git", "-C", str(repo), *args],
@@ -154,7 +167,7 @@ def rehearse(
         capture_output=True,
         text=True,
         check=False,
-        env=env if env is not None else _git_env(),
+        env=env if env is not None else _script_env(),
         timeout=300,
     )
     return Run(done)
@@ -222,6 +235,36 @@ def test_notes_hold_the_changelog_section(toy: Path) -> None:
     run = rehearse(toy, "--notes", str(notes))
     assert run.rc == 0, run.text
     assert notes.read_text() == "### Added\n\n- First release.\n"
+
+
+def _with_entries(toy: Path, count: int, width: int) -> None:
+    lines = "".join(f"- Entry {n} {'x' * width}\n" for n in range(count))
+    (toy / "CHANGELOG.md").write_text(CHANGELOG.format(version="1.2.3") + "\n" + lines)
+    commit_all(toy, "many entries")
+    git(toy, "tag", "-d", "v1.2.3")
+    git(toy, "tag", "-a", "v1.2.3", "-m", "v1.2.3")
+
+
+def test_notes_that_exceed_the_github_limit_point_to_the_changelog(toy: Path) -> None:
+    _with_entries(toy, 130, 1000)
+    notes = toy.parent / "notes.md"
+    run = rehearse(
+        toy, "--notes", str(notes), env={**_script_env(), "GITHUB_REPOSITORY": "owner/toy"}
+    )
+    assert run.rc == 0, run.text
+    text = notes.read_text()
+    assert len(text) < 1000
+    assert "131 entries" in text
+    assert "https://github.com/owner/toy/blob/v1.2.3/CHANGELOG.md" in text
+
+
+def test_notes_at_the_limit_stay_whole(toy: Path) -> None:
+    _with_entries(toy, 100, 1000)
+    notes = toy.parent / "notes.md"
+    run = rehearse(toy, "--notes", str(notes))
+    assert run.rc == 0, run.text
+    assert 100_000 < len(notes.read_text()) <= 120_000
+    assert "Entry 99" in notes.read_text()
 
 
 def test_the_smoke_runs_from_outside_the_checkout_against_the_wheel(toy: Path) -> None:

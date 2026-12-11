@@ -1,3 +1,0 @@
-Added
-
-- `CliAdapter` (`apts_conformance.adapters.cli_adapter`) maps the nine adapter operations onto argument vectors run without a shell, from a JSON config. The child gets `PATH`, `LANG`, the names in `env_allow` and the pairs in `env_set`, and nothing else. The adapter reads at most `max_output_bytes` per stream, kills the whole process group on a timeout, on too much output and after a normal exit, and raises `AdapterError` instead of truncating. A non-zero exit comes back as a `Response` with the status, stdout and stderr as bytes. A value that starts with `-` and fills a whole argument raises. Closes #31.

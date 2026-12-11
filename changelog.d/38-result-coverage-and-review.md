@@ -1,3 +1,0 @@
-Added
-
-- A `PASS` or `FAIL` result carries a `Coverage`: the verification points an instrument measured, each with its instrument and whether it held, and the ids of the points no instrument can measure. A result without coverage is an error. A `PASS` with an unmeasured point has no claim status and `Result.needs_review` is true. `build_claim` lists it under a new `review_required` key, with the measured points, the unmeasured points and the rationale, and a person decides between `met`, `partially_met` and `not_met`. `apts-conformance run` prints `N requirements need human review` on stderr and keeps its exit code. Closes #38.

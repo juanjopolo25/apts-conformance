@@ -1,5 +1,0 @@
-Added
-
-- Requirement modules register themselves: `src/apts_conformance/requirements/<domain>_<number>.py` exposes `REQUIREMENT_ID` and `run(catalogue)`, and `run` discovers it with no shared list to edit. Discovery fails with one error that names the file when a module cannot be imported, lacks a name, declares an id outside the catalogue or one that differs from its file name, or repeats another module's id. Closes #1.
-- `apts-conformance run` accepts `--requirement ID` (repeatable), `--tier` and `--domain`. An id outside the catalogue exits 64, a selection that matches no registered test exits 3 and names the selection, and a count line on stderr reports the results run and the selected requirements with no registered test.
-- Exit code 5 reports a run that broke: a discovery error, a test that raised or a test that answered for another requirement. It prints `error: <id> raised <ExceptionType>` to stderr and keeps the results already printed. Before, a raising test ended the process with exit 1, the code reserved for a FAIL verdict.

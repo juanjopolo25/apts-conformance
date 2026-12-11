@@ -53,7 +53,7 @@ The violating stand-ins are broken on purpose. A defect in a stand-in that makes
 
 ## Supported versions
 
-The toolkit is pre-release. Only the `main` branch receives fixes.
+The toolkit is at version 0.1. Only the latest release and the `main` branch receive fixes.
 
 ## Known limitations
 

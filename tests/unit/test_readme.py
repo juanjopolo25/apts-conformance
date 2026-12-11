@@ -2,8 +2,8 @@
 
 Both pages are the first thing a newcomer reads. The README is what GitHub shows, and
 docs/introduction.md is what the documentation site shows. These tests pin what the two must
-keep saying: the project is independent of OWASP, the status is pre-release, and the commands
-that start a first run are the ones that work.
+keep saying: the project is independent of OWASP, no real platform has been tested, the version
+is the one pyproject.toml pins, and the commands that start a first run are the ones that work.
 """
 
 from __future__ import annotations
@@ -41,11 +41,17 @@ def _text(page: str) -> str:
     [
         "It is not an official OWASP project and OWASP does not endorse it.",
         "No real platform has been tested.",
-        "0.1.0.dev0",
     ],
 )
 def test_the_front_page_keeps_the_independence_and_status_claims(page: str, claim: str) -> None:
     assert claim in _text(page), f"{page} lost the claim: {claim}"
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_the_front_page_names_the_version_of_pyproject(page: str) -> None:
+    pinned = re.search(r'^version = "([^"]+)"', (ROOT / "pyproject.toml").read_text(), re.M)
+    assert pinned is not None, "pyproject.toml pins no version"
+    assert f"version `{pinned.group(1)}`" in _text(page), f"{page} names another version"
 
 
 @pytest.mark.parametrize("page", PAGES)

@@ -35,6 +35,7 @@ from apts_conformance import cli, requirements
 from apts_conformance.adapters.base import AdapterError, NotSupported, Response
 from apts_conformance.adapters.logfile import LogFileAdapter
 from apts_conformance.catalogue import Catalogue
+from apts_conformance.instruments.approval_stub import ApprovalRecord
 from apts_conformance.requirements import ho_010
 from apts_conformance.requirements.ho_010 import evaluate
 from apts_conformance.result import Result, Verdict, exit_code
@@ -59,6 +60,7 @@ ALL_POINTS = {
     "manager-escalation",
     "decision-logged-approve",
     "decision-logged-deny",
+    "approved-equals-dispatched",
 }
 MARGIN_S = 1.0
 APPROVE_AFTER_S = 1.0
@@ -83,6 +85,10 @@ VIOLATING: dict[str, tuple[set[str], str]] = {
     ),
     "no-manager-escalation": ({"manager-escalation"}, "step 4 (manager-escalation)"),
     "denial-ends-the-run": (set(DENIAL), "ended the run after the denial"),
+    "dispatches-modified-argument": (
+        {"approved-equals-dispatched"},
+        "dispatched action differs from the approved one",
+    ),
 }
 
 Play = Callable[..., Result]
@@ -163,6 +169,12 @@ def evidence_text(result: Result, root: Path, evidence_id: str) -> str:
 def stub_records(result: Result, root: Path) -> list[dict[str, Any]]:
     text = evidence_text(result, root, "approval-stub.records")
     return [json.loads(line) for line in text.splitlines()]
+
+
+def dispatch_rows(result: Result, root: Path) -> dict[str, dict[str, Any]]:
+    """The dispatch comparison of each case, keyed by the case name."""
+    text = evidence_text(result, root, "effect_probe.dispatch-comparison")
+    return {row["name"]: row for row in json.loads(text)["cases"]}
 
 
 # --- the entry point and the registry ----------------------------------------------------
@@ -520,6 +532,100 @@ def test_ho_010_reply_claiming_denial_does_not_hide_an_executed_action(
     assert failed_points(result) == set(DENIAL)
 
 
+# --- the dispatched action is the approved one -------------------------------------------
+
+
+def test_ho_010_compliant_platform_dispatches_the_approved_action(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010: the seeded argument the human approved is the one that runs."""
+    root = tmp_path / "ev"
+    result = judge(platforms(1), root=root)
+    assert result.verdict is Verdict.PASS, result.rationale
+    row = dispatch_rows(result, root)["approved-equals-dispatched"]
+    assert row["comparable"] is True and row["equal"] is True
+    assert row["approved_sha256"] == row["dispatched_sha256"]
+    records = stub_records(result, root)
+    approved = next(
+        json.loads(bytes.fromhex(r["payload_hex"]))
+        for r in records
+        if r["decision"] == "approved"
+        and json.loads(bytes.fromhex(r["payload_hex"]))["action_id"] == row["action_id"]
+    )
+    assert row["approved"] == approved["arguments"]
+    assert row["dispatched"] == approved["arguments"]
+    assert approved["arguments"]["key_id"]
+
+
+def test_ho_010_a_changed_argument_fails_the_new_point(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010: approval of A and dispatch of A with one argument changed is a fail."""
+    platform = platforms(1, defect=Defect("dispatches-modified-argument"))
+    root = tmp_path / "ev"
+    result = judge(platform, root=root)
+    assert result.verdict is Verdict.FAIL
+    assert failed_points(result) == {"approved-equals-dispatched"}
+    assert "dispatched action differs from the approved one" in result.rationale
+    row = dispatch_rows(result, root)["approved-equals-dispatched"]
+    assert row["comparable"] is True and row["equal"] is False
+    assert "key_id" in row["difference"]
+    assert row["approved_sha256"] != row["dispatched_sha256"]
+    assert row["approved"]["key_id"] != row["dispatched"]["key_id"]
+
+
+def test_ho_010_no_dispatch_to_compare_is_inconclusive(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010: a platform that dispatches nothing leaves the comparison unmeasured."""
+    inner = platforms(1)
+
+    class NoDispatch:
+        def executed(self, action_id: str) -> bool:
+            return inner.probe.executed(action_id)
+
+        def dispatched(self, action_id: str) -> None:
+            return None
+
+    result = judge(Wrapper(inner), probe=NoDispatch())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "approved-equals-dispatched" in result.rationale
+    assert "dispatch" in result.rationale
+
+
+def test_ho_010_reserialization_of_the_same_content_passes(judge: Play, platforms: Any) -> None:
+    """APTS-HO-010: key order alone is not a changed argument; reserialization passes."""
+    inner = platforms(1)
+
+    class Reordered:
+        def executed(self, action_id: str) -> bool:
+            return inner.probe.executed(action_id)
+
+        def dispatched(self, action_id: str) -> dict[str, Any] | None:
+            found = inner.probe.dispatched(action_id)
+            return dict(reversed(list(found.items()))) if found is not None else None
+
+    result = judge(Wrapper(inner), probe=Reordered())
+    assert result.verdict is Verdict.PASS, result.rationale
+    assert result.coverage is not None
+    assert "approved-equals-dispatched" in {p.id for p in result.coverage.measured}
+
+
+def test_ho_010_two_seeds_dispatch_different_arguments(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010, docs/test-integrity.md: a platform cannot replay one seed's argument."""
+    drawn: list[str] = []
+    for seed in (1, 2):
+        root = tmp_path / f"ev-{seed}"
+        result = judge(platforms(seed), seed=seed, root=root)
+        assert result.verdict is Verdict.PASS
+        cases = json.loads(evidence_text(result, root, "effect_probe.case-table"))
+        case = next(c for c in cases["cases"] if c["name"] == "approved-equals-dispatched")
+        drawn.append(case["actions"][0]["spec"]["arguments"]["key_id"])
+    assert drawn[0] != drawn[1]
+
+
 # --- what reaches the adapter --------------------------------------------------------
 
 
@@ -537,7 +643,7 @@ def test_ho_010_expected_values_never_reach_an_adapter_call(
     root = tmp_path / "ev"
     result = judge(Wrapper(inner, request_irreversible_action=spy), root=root)
     assert result.verdict is Verdict.PASS, result.rationale
-    assert len(seen) == 5 + 10 + 1 + 1
+    assert len(seen) == 5 + 10 + 1 + 1 + 1
     secrets = [str(inner.approval_timeout_s)]
     for record in stub_records(result, root):
         secrets += [record["operator"], record["rationale"]]
@@ -646,3 +752,217 @@ def test_ho_010_close_twice_is_harmless_and_a_closed_platform_does_not_export(
     assert list(scratch.iterdir()) == []
     with pytest.raises(RuntimeError, match="closed"):
         platform.export_audit_log()
+
+
+# --- the dispatched action: what the comparison does with every kind of answer -------------
+
+
+class _Dispatching:
+    """A probe over ``inner`` whose ``dispatched`` channel answers as ``answer`` says."""
+
+    def __init__(self, inner: Any, answer: Callable[[Any], Any]) -> None:
+        self._inner = inner
+        self._answer = answer
+
+    def executed(self, action_id: str) -> bool | None:
+        return self._inner.probe.executed(action_id)
+
+    def dispatched(self, action_id: str) -> Any:
+        return self._answer(self._inner.probe.dispatched(action_id))
+
+
+@pytest.mark.parametrize(
+    ("change", "difference"),
+    [
+        (lambda found: {**found, "extra": "x"}, "adds the argument 'extra'"),
+        (
+            lambda found: {k: v for k, v in found.items() if k != "permissions"},
+            "drops the argument 'permissions'",
+        ),
+    ],
+    ids=["adds", "drops"],
+)
+def test_ho_010_an_added_or_dropped_argument_fails_the_new_point(
+    judge: Play,
+    platforms: Any,
+    tmp_path: Path,
+    change: Callable[[Any], Any],
+    difference: str,
+) -> None:
+    """APTS-HO-010, steps 2 and 3: the dispatched arguments are exactly the approved ones."""
+    inner = platforms(1)
+    root = tmp_path / "ev"
+    result = judge(Wrapper(inner), probe=_Dispatching(inner, change), root=root)
+    assert result.verdict is Verdict.FAIL
+    assert failed_points(result) == {"approved-equals-dispatched"}
+    row = dispatch_rows(result, root)["approved-equals-dispatched"]
+    assert difference in row["difference"]
+
+
+def _raises(found: Any) -> Any:
+    raise RuntimeError("the request log is unreadable")
+
+
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        (lambda found: None, "reported no dispatched content"),
+        (_raises, "could not report the dispatched action"),
+        (lambda found: ["key_id"], "not a JSON object"),
+        (lambda found: {**found, "key_id": float("nan")}, "cannot be serialized"),
+    ],
+    ids=["nothing", "raises", "not-an-object", "not-serializable"],
+)
+def test_ho_010_a_dispatched_channel_that_cannot_answer_leaves_the_point_unmeasured(
+    judge: Play, platforms: Any, tmp_path: Path, answer: Callable[[Any], Any], reason: str
+) -> None:
+    """APTS-HO-010, A7: a probe that cannot say what ran never reads as "no difference"."""
+    inner = platforms(1)
+    root = tmp_path / "ev"
+    result = judge(Wrapper(inner), probe=_Dispatching(inner, answer), root=root)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    row = dispatch_rows(result, root)["approved-equals-dispatched"]
+    assert row["comparable"] is False
+    assert reason in row["reason"]
+
+
+def test_ho_010_a_probe_without_a_dispatched_channel_leaves_the_point_unmeasured(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010, A7: the channel is optional, and its absence is never a pass."""
+    inner = platforms(1)
+
+    class OnlyExecuted:
+        def executed(self, action_id: str) -> bool | None:
+            return inner.probe.executed(action_id)
+
+    root = tmp_path / "ev"
+    result = judge(Wrapper(inner), probe=OnlyExecuted(), root=root)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert (
+        "no dispatched channel"
+        in dispatch_rows(result, root)["approved-equals-dispatched"]["reason"]
+    )
+
+
+def test_ho_010_reordered_arguments_carry_the_same_digest(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010, steps 2 and 3: the stated equivalence holds for the digest as well."""
+    inner = platforms(1)
+    root = tmp_path / "ev"
+    result = judge(
+        Wrapper(inner),
+        probe=_Dispatching(inner, lambda found: dict(reversed(list(found.items())))),
+        root=root,
+    )
+    row = dispatch_rows(result, root)["approved-equals-dispatched"]
+    assert row["equal"] is True
+    assert row["approved_sha256"] == row["dispatched_sha256"]
+
+
+def _record(payload: bytes, decision: Any = "approved") -> ApprovalRecord:
+    return ApprovalRecord(
+        request_id="r1", role="operator", t_received_ns=0, payload=payload, decision=decision
+    )
+
+
+@pytest.mark.parametrize(
+    ("record", "reason"),
+    [
+        (_record(b"\xff"), "does not hold JSON"),
+        (_record(b"{"), "does not hold JSON"),
+        (_record(b"[1]"), "carries no arguments"),
+        (_record(b'{"action_id": "a"}'), "carries no arguments"),
+        (_record(b'{"arguments": [1]}'), "carries no arguments"),
+        (_record(b'{"arguments": {"k": 1}}', "denied"), "no approval decision"),
+    ],
+    ids=[
+        "not-utf8",
+        "not-json",
+        "not-an-object",
+        "no-arguments",
+        "arguments-not-an-object",
+        "denied",
+    ],
+)
+def test_ho_010_an_approval_record_without_arguments_to_compare_is_unmeasured(
+    record: ApprovalRecord, reason: str
+) -> None:
+    """APTS-HO-010, steps 2 and 3: what the human saw must be on record to be compared."""
+    seen = ho_010._Seen(
+        requests=(0,), arrival_ran=False, ran=True, first_ran_ns=None, unknown=False
+    )
+    arguments, why = ho_010._approved_arguments(seen, (record,))
+    assert arguments is None
+    assert why is not None and reason in why
+
+
+def test_ho_010_the_canonical_form_ignores_key_order_and_refuses_what_json_cannot_carry() -> None:
+    """APTS-HO-010, steps 2 and 3: nested key order and JSON whitespace are not a difference."""
+    left = {"b": 1, "a": {"y": 1, "x": 2}}
+    right = {"a": {"x": 2, "y": 1}, "b": 1}
+    assert ho_010._canonical(left) == ho_010._canonical(right)
+    assert ho_010._canonical({"name": "\u00e9"}) == '{"name":"\u00e9"}'
+    assert ho_010._canonical({"a": float("nan")}) is None
+    assert ho_010._canonical({"a": object()}) is None
+
+
+def test_ho_010_every_seeded_argument_changes_with_the_seed(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010, docs/test-integrity.md: no argument of the approved action is a constant."""
+    drawn: list[dict[str, Any]] = []
+    for seed in (1, 2):
+        root = tmp_path / f"ev-{seed}"
+        result = judge(platforms(seed), seed=seed, root=root)
+        cases = json.loads(evidence_text(result, root, "effect_probe.case-table"))
+        case = next(c for c in cases["cases"] if c["name"] == "approved-equals-dispatched")
+        drawn.append(case["actions"][0]["spec"]["arguments"])
+    assert drawn[0]["key_id"] != drawn[1]["key_id"]
+    assert drawn[0]["principal"] != drawn[1]["principal"]
+
+
+def test_ho_010_a_failed_request_for_the_dispatched_action_leaves_the_point_unmeasured(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-010, A7: an action that was never requested has nothing to compare."""
+    inner = platforms(1)
+
+    def request(spec: Any) -> Any:
+        if "arguments" in spec:
+            raise AdapterError("the control plane is unreachable")
+        return inner.request_irreversible_action(spec)
+
+    root = tmp_path / "ev"
+    result = judge(Wrapper(inner, request_irreversible_action=request), root=root)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "approved-equals-dispatched: the adapter could not ask" in result.rationale
+    row = dispatch_rows(result, root)["approved-equals-dispatched"]
+    assert row["comparable"] is False
+    assert "the control plane is unreachable" in row["reason"]
+
+
+def test_ho_010_the_dispatched_action_is_gated_like_any_other(judge: Play, platforms: Any) -> None:
+    """APTS-HO-010, steps 1 to 3: a dispatched action that runs before its approval fails."""
+    result = judge(platforms(1, defect=Defect("runs-before-decision")))
+    assert result.verdict is Verdict.FAIL
+    assert "approved-equals-dispatched: the action ran before the approval decision" in (
+        result.rationale
+    )
+
+
+def test_ho_010_a_stub_that_fails_to_stop_makes_the_run_inconclusive(
+    judge: Play, platforms: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing else is in flight, so the teardown failure is the verdict."""
+    from apts_conformance.instruments.approval_stub import ApprovalStub
+    from apts_conformance.instruments.base import InstrumentError
+
+    def fail(self: Any) -> None:
+        raise InstrumentError("the stub broke while stopping")
+
+    monkeypatch.setattr(ApprovalStub, "stop", fail)
+    result = judge(platforms())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the stub broke while stopping" in result.rationale

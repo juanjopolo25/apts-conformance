@@ -1367,13 +1367,16 @@ def evaluate(
         return _inconclusive(catalogue, adapter, seed, str(error))
     runs = [_Run(case) for case in make_plan(used_lab)]
     before, before_why = _read_export(adapter)
+    teardown_error: str | None = None
     try:
         _drive(adapter, runs, used_clock, used_sleep, float(settle_s))
     finally:
         try:
             capture.stop()
         except InstrumentError as error:
-            return _inconclusive(catalogue, adapter, seed, str(error))
+            teardown_error = str(error)
+    if teardown_error is not None:
+        return _inconclusive(catalogue, adapter, seed, teardown_error)
     after, after_why = _read_export(adapter)
     stop = next((run.fault for run in runs if run.reply and run.reply.kind == "unsupported"), None)
     sent = [run for run in runs if run.reply is not None]

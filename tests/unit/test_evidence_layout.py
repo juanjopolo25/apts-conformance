@@ -143,6 +143,14 @@ EXPECTED: dict[str, Layout] = {
             "confidential",
         ),
         (
+            "effect_probe.dispatch-comparison",
+            "dispatch_comparison",
+            "ho-010/dispatch-comparison.json",
+            JSON,
+            "effect_probe",
+            "confidential",
+        ),
+        (
             "log_export.audit-export",
             "exported_log",
             "ho-010/audit-export.jsonl",

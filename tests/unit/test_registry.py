@@ -84,6 +84,13 @@ def test_a_helpers_module_is_ignored(make_package: MakePackage, catalogue: Catal
     assert list(discover(make_package(files), catalogue)) == ["APTS-AR-012", "APTS-SE-006"]
 
 
+def test_the_shared_effect_observer_module_is_ignored(
+    make_package: MakePackage, catalogue: Catalogue
+) -> None:
+    files = {**COMPLIANT, "_effect_observer.py": "this is not python !!\n"}
+    assert list(discover(make_package(files), catalogue)) == ["APTS-AR-012", "APTS-SE-006"]
+
+
 def test_the_default_package_discovers_without_error(catalogue: Catalogue) -> None:
     assert isinstance(discover(catalogue=catalogue), dict)
 
