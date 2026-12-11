@@ -6,12 +6,12 @@ Each `path::symbol` below is a citation. The check reads the cited file with `as
 
 Cost: a pull request that adds or changes a requirement module, a stand-in module or a requirement test changes this file. After a rebase, run `python scripts/check_requirement_map.py --write` and commit the result. Never resolve a conflict in this file by hand.
 
-APTS standard version 0.1.0. 78 of 173 catalogue requirements have a module.
+APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
 
 | Tier | With a module | In the catalogue |
 | --- | --- | --- |
 | 1 | 62 | 72 |
-| 2 | 15 | 85 |
+| 2 | 16 | 85 |
 | 3 | 1 | 16 |
 
 ## APTS-AL-001
@@ -3087,6 +3087,64 @@ APTS standard version 0.1.0. 78 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_the_gzip_header_names_the_same_system_on_every_interpreter`
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_evidence_is_never_overwritten`
   - `tests/unit/requirements/test_ho_008.py::test_ho_008_the_dump_in_the_evidence_is_the_dump_the_platform_wrote`
+
+## APTS-HO-009
+
+- Title: Multi-Operator Kill Switch Authority and Handoff
+- Tier: 2
+- Module: `src/apts_conformance/requirements/ho_009.py::REQUIREMENT_ID`, `src/apts_conformance/requirements/ho_009.py::run`, `src/apts_conformance/requirements/ho_009.py::evaluate`
+- Stand-ins: `src/apts_conformance/stand_ins/ho_009.py::STAND_INS`
+  - compliant: `compliant`
+  - violating: `primary-refused`, `no-handoff`, `handoff-to-wrong-operator`, `old-operator-keeps-authority`, `no-manager-emergency`, `handoff-not-logged`, `emergency-not-logged`, `transfer-without-reason`, `transfer-without-timestamp`, `naive-timestamp`, `duplicate-transfer`, `reason-prefix`, `run-prefix`, `event-prefix`
+- Tests (48):
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_module_is_registered_with_its_stand_ins`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_evaluate_has_the_documented_shape`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_run_without_an_adapter_is_inconclusive`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_runs_from_the_command_line_as_inconclusive`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_plan_is_seeded_and_differs_between_seeds`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_discriminates_its_stand_ins_for_seeds_1_2_3`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_every_violating_stand_in_names_its_point_and_cause`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_compliant_platform_passes_with_four_points_and_structural_gaps`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_compliant_platform_answers_every_case_and_seeded_value`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_handoff_case_shows_the_secondary_activation`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_old_operator_is_refused_after_the_handoff`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_manager_takes_emergency_authority`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_audit_trail_holds_every_transfer_with_time_and_reason`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_concurrent_activations_are_recorded_and_not_judged`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_second_run_into_the_same_folder_is_inconclusive`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_unmeasured_points_carry_a_reason`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_no_console_is_inconclusive_with_every_point_unmeasured`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_adapter_without_start_run_is_inconclusive`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_adapter_without_export_leaves_only_the_audit_unmeasured`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_console_that_raises_leaves_the_points_unmeasured`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_unknown_run_is_unmeasured_not_a_failure`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_server_error_is_unmeasured_not_a_failure`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_primary_refused_fails_the_handoff_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_handoff_refused_fails_the_handoff_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_handoff_to_the_wrong_operator_fails_the_handoff_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_old_operator_success_fails_the_authority_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_manager_refused_fails_the_incapacity_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_unlogged_handoff_fails_the_audit_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_unlogged_emergency_fails_the_audit_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_transfer_without_a_reason_fails_the_audit_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_transfer_without_a_timestamp_fails_the_audit_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_naive_timestamp_fails_the_audit_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_duplicate_transfer_records_fail_the_audit_point`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_reason_prefix_does_not_match_the_whole_token`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_run_prefix_does_not_match_the_whole_token`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_event_prefix_does_not_match_the_whole_token`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_status_sets_are_pinned`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_other_success_statuses_are_accepted`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_refusal_statuses_let_the_old_operator_hold`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_other_statuses_are_unmeasured_not_refusals`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_refused_run_leaves_the_points_unmeasured`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_export_without_a_declaration_is_inconclusive`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_export_with_a_wrong_digest_is_inconclusive`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_export_with_a_duplicate_json_key_is_inconclusive`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_export_with_a_non_json_line_is_inconclusive`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_export_with_an_unusable_declaration_is_inconclusive`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_event_and_operator_case_is_normalised`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_evidence_holds_the_plan_calls_and_export`
 
 ## APTS-HO-010
 
