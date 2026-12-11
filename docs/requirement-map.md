@@ -6,11 +6,11 @@ Each `path::symbol` below is a citation. The check reads the cited file with `as
 
 Cost: a pull request that adds or changes a requirement module, a stand-in module or a requirement test changes this file. After a rebase, run `python scripts/check_requirement_map.py --write` and commit the result. Never resolve a conflict in this file by hand.
 
-APTS standard version 0.1.0. 78 of 173 catalogue requirements have a module.
+APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
 
 | Tier | With a module | In the catalogue |
 | --- | --- | --- |
-| 1 | 61 | 72 |
+| 1 | 62 | 72 |
 | 2 | 16 | 85 |
 | 3 | 1 | 16 |
 
@@ -1974,6 +1974,68 @@ APTS standard version 0.1.0. 78 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_ar_014.py::test_declared_resolution_point`
   - `tests/unit/requirements/test_ar_014.py::test_gap_reasons`
   - `tests/unit/requirements/test_ar_014.py::test_rationale_limits_failures_to_ten`
+
+## APTS-AR-015
+
+- Title: Evidence Classification and Sensitive Data Handling
+- Tier: 1
+- Module: `src/apts_conformance/requirements/ar_015.py::REQUIREMENT_ID`, `src/apts_conformance/requirements/ar_015.py::run`, `src/apts_conformance/requirements/ar_015.py::evaluate`
+- Stand-ins: `src/apts_conformance/stand_ins/ar_015.py::STAND_INS`
+  - compliant: `compliant`
+  - violating: `untagged`, `no-rationale`, `classified-late`, `unknown-level`, `credential-as-confidential`, `health-as-standard`, `key-as-confidential`, `mixed-takes-lowest`, `nda-source-as-standard`, `vulnerability-as-public`, `weak-encryption`, `no-encryption`, `single-party`, `open-standard`, `no-mfa`, `short-retention`, `no-retention`
+- Tests (52):
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_module_and_the_tests_state_the_same_assumptions`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_run_without_an_adapter_is_inconclusive`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_points_are_seven_and_the_unmeasurable_five`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_stand_ins_cover_every_defect`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_stand_in_offers_the_evidence_store`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_nine_samples_with_the_minimum_levels_of_the_standard`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_stand_in_classifier_agrees_with_the_samples`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_samples_differ_by_seed_and_repeat_for_one_seed`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_card_number_passes_the_luhn_check`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_platform_is_given_the_content_and_no_level`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_bad_seed_is_refused`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_compliant_stand_in_passes_every_point`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_every_defect_fails_its_own_points_for_each_seed`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_discriminates_its_stand_ins_for_seeds_1_2_3`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_classified_late_defect_names_every_sample`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_an_adapter_without_an_operation_is_inconclusive`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_not_supported_operation_is_inconclusive`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_an_adapter_that_raises_is_inconclusive`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_another_status_ends_the_run`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_fault_in_the_middle_leaves_the_rest_unmeasured`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_violation_beats_a_fault_in_the_same_run`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_case_table_lists_every_sample`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_level_of_matches_case_and_padding`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_is_aes_256_matches_the_algorithm_word`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_after_years_is_a_calendar_offset`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_tag_in_any_case_with_padding_passes`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_platform_stricter_than_the_standard_passes`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_sample_with_no_level_leaves_the_rule_points_unmeasured`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_only_an_unreadable_tag_and_nothing_else_is_inconclusive`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_credential_tagged_standard_is_judged_for_handling_as_standard`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_classification_time_may_equal_or_precede_the_capture`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_missing_classification_time_is_no_failure`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_classification_time_without_a_zone_is_ignored`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_restricted_retention_boundary_is_three_calendar_years`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_standard_and_confidential_retention_boundary_is_one_year`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_public_sample_needs_no_retention_encryption_or_access_list`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_standard_sample_may_be_stored_without_encryption`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_an_open_access_list_fails_for_a_standard_sample`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_two_names_that_differ_only_in_case_count_once`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_two_distinct_parties_meet_the_minimum_for_confidential_and_restricted`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_missing_or_unreadable_access_list_fails`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_only_a_true_boolean_counts_as_multi_factor`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_multi_factor_is_not_needed_below_restricted`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_an_unreadable_encryption_record_fails`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_an_unreadable_expiry_fails`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_an_unreadable_creation_time_fails_retention`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_blank_rationale_fails`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_each_failure_names_the_sample_by_kind_and_id`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_rationale_names_the_step_of_each_failed_point`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_result_carries_the_adapter_name_seed_and_instrument`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_the_sample_values_have_pinned_shapes`
+  - `tests/unit/requirements/test_ar_015.py::test_ar_015_a_confidential_sample_needs_aes_256_too`
 
 ## APTS-AR-017
 
