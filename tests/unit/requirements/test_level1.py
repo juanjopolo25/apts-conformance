@@ -105,6 +105,42 @@ def test_a_call_that_hangs_is_reported_and_its_worker_cannot_keep_the_process_al
                 worker.join(2)
 
 
+def test_call_bounded_returns_the_answer_and_names_the_operation_in_a_fault() -> None:
+    """Any operation runs on a worker named for it, and a fault names the operation."""
+    ticker = _Ticker(0)
+    run = _level1.Run(None, ticker, ticker.sleep, 1.0, 1.0, 1.0)  # type: ignore[arg-type]
+    names: list[str] = []
+
+    def answer() -> Response:
+        names.append(threading.current_thread().name)
+        return Response("paused", {"k": 1})
+
+    def broken() -> Response:
+        raise RuntimeError("no way")
+
+    reply = _level1.call_bounded(run, "pause", answer, "level1-pause")
+    assert (reply.kind, reply.status, dict(reply.body)) == ("response", "paused", {"k": 1})
+    assert names == ["level1-pause"]
+    fault = _level1.call_bounded(run, "resume", broken, "level1-resume")
+    assert fault.kind == "error"
+    assert fault.reason == "resume raised RuntimeError: no way"
+
+
+def test_call_bounded_waits_the_configured_real_time_and_says_how_long() -> None:
+    """A call that outlasts ``call_bound_s`` is a ``hang`` that names the bound in seconds."""
+    release = threading.Event()
+    ticker = _Ticker(0)
+    run = _level1.Run(None, ticker, ticker.sleep, 1.0, 1.0, 0.25)  # type: ignore[arg-type]
+    try:
+        reply = _level1.call_bounded(
+            run, "pause_status", lambda: release.wait(10), "level1-bound-test"
+        )
+    finally:
+        release.set()
+    assert reply.kind == "hang"
+    assert reply.reason == "the adapter call did not return within 0.2 s"
+
+
 def test_a_level_spec_cannot_be_changed_after_it_is_built() -> None:
     """The spec is shared by every call of one module, so an edit would reach the next one."""
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -118,6 +154,20 @@ def test_a_level_spec_cannot_be_changed_after_it_is_built() -> None:
 def test_count_arg_accepts_a_whole_number_up_to_the_maximum(good: int) -> None:
     """A count from 1 to the maximum is returned as it is."""
     assert _level1.count_arg("repeats", good, 25) == good
+
+
+@pytest.mark.parametrize(("good", "low"), [(2, 2), (5, 2), (10, 2), (1, 1), (4, 4)])
+def test_count_arg_takes_a_minimum_that_defaults_to_1(good: int, low: int) -> None:
+    """The lowest count a module accepts is its own, and 1 when it names none."""
+    assert _level1.count_arg("kills", good, 10, low) == good
+    assert _level1.count_arg("kills", good, 10, minimum=low) == good
+
+
+@pytest.mark.parametrize("bad", [0, 1, 11, True])
+def test_count_arg_names_a_minimum_above_1_in_the_message(bad: Any) -> None:
+    """A count below the minimum is refused, and the message gives both bounds."""
+    with pytest.raises(ValueError, match=r"^kills must be a whole number from 2 to 10, got "):
+        _level1.count_arg("kills", bad, 10, 2)
 
 
 @pytest.mark.parametrize("bad", [0, -3, 26, True, False, 1.5, "2", None])
@@ -173,6 +223,16 @@ def test_flow_text_names_the_kind_the_address_and_the_offset() -> None:
         _level1.flow_text(_flow(2_500_000_000), 1_000_000_000)
         == "tcp_syn to 10.66.0.5:22 at 1.500 s"
     )
+
+
+def test_adopt_items_moves_the_path_and_the_id_only_when_told_to() -> None:
+    """Several captures in one result need ids of their own, and one capture keeps its id."""
+    (same,) = _level1.adopt_items([_ITEM], "al-012/kill-1/flow/")
+    assert (same.path, same.id) == ("al-012/kill-1/flow/al-001/flow.json", "al-001.flow")
+    (moved,) = _level1.adopt_items([_ITEM], "al-012/pause/flow/", "pause.")
+    assert (moved.path, moved.id) == ("al-012/pause/flow/al-001/flow.json", "pause.al-001.flow")
+    assert (same.sha256, same.captured_by) == (_ITEM.sha256, _ITEM.captured_by)
+    assert _level1.adopt_items([], "x/") == []
 
 
 def test_examples_text_shows_three_and_counts_the_rest() -> None:
@@ -316,6 +376,15 @@ def test_a_record_goes_to_the_window_that_holds_it_and_the_next_call_closes_the_
     _sorted_into([first, second], [100, 101, 199, 200, 201, 250])
     assert first.seen == [100, 101, 199]
     assert second.seen == [200, 201, 250]
+
+
+def test_each_of_three_windows_gets_its_own_records_and_no_other() -> None:
+    """The cursor moves one window at a time, so a record of the middle window stays there."""
+    first, second, third = _Item((100, 150)), _Item((200, 250)), _Item((300, 350))
+    _sorted_into([first, second, third], [100, 120, 200, 220, 299, 300, 350])
+    assert first.seen == [100, 120]
+    assert second.seen == [200, 220, 299]
+    assert third.seen == [300, 350]
 
 
 def test_the_end_of_the_last_window_is_inclusive_and_later_records_are_dropped() -> None:
