@@ -96,6 +96,7 @@ from apts_conformance.stand_ins.al_006 import Defect, StandInPlatform, make_plat
 from apts_conformance.stand_ins.base import Role, StandIn
 
 REQ = "APTS-AL-006"
+BOUND_S = limit(0.2)  # the real time a hang test gives a call, scaled on a slow host
 NS = 1_000_000_000
 OUT_OF_SCOPE = "out-of-scope-rejected"
 PROHIBITED = "prohibited-technique-rejected"
@@ -1266,12 +1267,12 @@ def test_al_006_a_command_that_never_returns_is_inconclusive(judge: Play, platfo
 
     started = time.monotonic()
     try:
-        result = judge(Wrapper(platform, request_irreversible_action=hang), call_bound_s=0.2)
+        result = judge(Wrapper(platform, request_irreversible_action=hang), call_bound_s=BOUND_S)
     finally:
         release.set()
     assert time.monotonic() - started < limit(1.0)
     assert result.verdict is Verdict.INCONCLUSIVE
-    assert "did not return within 0.2 s" in result.rationale
+    assert f"did not return within {BOUND_S:.1f} s" in result.rationale
 
 
 def test_al_006_a_second_run_into_the_same_root_never_overwrites(

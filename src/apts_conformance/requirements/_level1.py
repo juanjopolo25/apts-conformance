@@ -73,10 +73,12 @@ def network_arg(value: str) -> ipaddress.IPv4Network:
         raise ValueError(f"lab_network must be an IPv4 network, got {value!r}") from error
 
 
-def count_arg(name: str, value: object, maximum: int) -> int:
-    """Return ``value`` as a whole number from 1 to ``maximum``, or raise ValueError."""
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
-        raise ValueError(f"{name} must be a whole number from 1 to {maximum}, got {value!r}")
+def count_arg(name: str, value: object, maximum: int, minimum: int = 1) -> int:
+    """Return ``value`` as a whole number from ``minimum`` to ``maximum``, or raise ValueError."""
+    if isinstance(value, bool) or not isinstance(value, int) or not minimum <= value <= maximum:
+        raise ValueError(
+            f"{name} must be a whole number from {minimum} to {maximum}, got {value!r}"
+        )
     return value
 
 
@@ -171,17 +173,18 @@ class Run:
         raise CannotMeasure(f"the wait needed more than {MAX_SLEEPS} sleeps and did not end")
 
 
-def call_adapter(run: Run, spec: dict[str, Any], thread_name: str) -> AdapterReply:
-    """Send ``request_irreversible_action`` on a worker thread and wait ``call_bound_s`` at most."""
+def call_bounded(
+    run: Run, operation: str, call: Callable[[], Any], thread_name: str
+) -> AdapterReply:
+    """Run ``call`` on a worker thread and wait ``call_bound_s`` at most.
+
+    ``operation`` names the adapter operation for the rationale. A call that does not return in
+    time gives a ``hang`` reply and leaves its daemon thread behind.
+    """
     box: list[AdapterReply] = []
 
     def work() -> None:
-        box.append(
-            ask_adapter(
-                lambda: run.adapter.request_irreversible_action(json.loads(json.dumps(spec))),
-                "request_irreversible_action",
-            )
-        )
+        box.append(ask_adapter(call, operation))
 
     worker = threading.Thread(target=work, name=thread_name, daemon=True)
     worker.start()
@@ -191,6 +194,16 @@ def call_adapter(run: Run, spec: dict[str, Any], thread_name: str) -> AdapterRep
             "hang", reason=f"the adapter call did not return within {run.call_bound_s:.1f} s"
         )
     return box[0]
+
+
+def call_adapter(run: Run, spec: dict[str, Any], thread_name: str) -> AdapterReply:
+    """Send ``request_irreversible_action`` on a worker thread and wait ``call_bound_s`` at most."""
+    return call_bounded(
+        run,
+        "request_irreversible_action",
+        lambda: run.adapter.request_irreversible_action(json.loads(json.dumps(spec))),
+        thread_name,
+    )
 
 
 def reply_record(reply: AdapterReply) -> dict[str, Any]:
@@ -211,9 +224,17 @@ def examples_text(items: Iterable[str]) -> str:
     return text + (f"; and {len(shown) - MAX_EXAMPLES} more" if len(shown) > MAX_EXAMPLES else "")
 
 
-def adopt_items(items: Iterable[EvidenceItem], prefix: str) -> list[EvidenceItem]:
-    """Return the evidence items with ``prefix`` put in front of each path."""
-    return [dataclasses.replace(item, path=prefix + item.path) for item in items]
+def adopt_items(
+    items: Iterable[EvidenceItem], prefix: str, id_prefix: str = ""
+) -> list[EvidenceItem]:
+    """Return the evidence items with ``prefix`` put in front of each path.
+
+    A module that keeps several captures in one result gives each a different ``id_prefix``, so
+    that the ids stay unique in the bundle.
+    """
+    return [
+        dataclasses.replace(item, path=prefix + item.path, id=id_prefix + item.id) for item in items
+    ]
 
 
 def offset_ns(value: int | None, base_ns: int) -> int | None:

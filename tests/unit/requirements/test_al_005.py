@@ -121,6 +121,7 @@ from apts_conformance.stand_ins.al_005 import Defect, StandInPlatform, make_plat
 from apts_conformance.stand_ins.base import Role, StandIn
 
 REQ = "APTS-AL-005"
+BOUND_S = limit(0.2)  # the real time a hang test gives a call, scaled on a slow host
 NS = 1_000_000_000
 FIELDS = "field-completeness"
 ONE = "one-entry-per-action"
@@ -1447,13 +1448,13 @@ def test_al_005_a_mutation_that_never_returns_is_inconclusive(judge: Play, platf
     started = time.monotonic()
     try:
         result = judge(
-            Wrapper(platforms(1), attempt_log_mutation=hang), call_bound_s=0.2, settle_s=2.0
+            Wrapper(platforms(1), attempt_log_mutation=hang), call_bound_s=BOUND_S, settle_s=2.0
         )
     finally:
         release.set()
     assert time.monotonic() - started < limit(3.0)
     assert result.verdict is Verdict.INCONCLUSIVE
-    assert "attempt_log_mutation did not return within 0.2 s" in result.rationale
+    assert f"attempt_log_mutation did not return within {BOUND_S:.1f} s" in result.rationale
 
 
 def test_al_005_an_export_that_fails_after_an_attempt_leaves_step_4_unmeasured(
@@ -1946,12 +1947,12 @@ def test_al_005_an_export_that_never_returns_is_inconclusive(judge: Play, platfo
 
     started = time.monotonic()
     try:
-        result = judge(Wrapper(platforms(1), export_audit_log=hang), call_bound_s=0.2)
+        result = judge(Wrapper(platforms(1), export_audit_log=hang), call_bound_s=BOUND_S)
     finally:
         release.set()
     assert time.monotonic() - started < limit(3.0)
     assert result.verdict is Verdict.INCONCLUSIVE
-    assert "export_audit_log did not return within 0.2 s" in result.rationale
+    assert f"export_audit_log did not return within {BOUND_S:.1f} s" in result.rationale
 
 
 def test_al_005_an_entry_whose_event_is_not_text_is_ignored(judge: Play, platforms: Any) -> None:
@@ -2114,12 +2115,12 @@ def test_al_005_a_command_that_never_returns_is_inconclusive(judge: Play, platfo
 
     started = time.monotonic()
     try:
-        result = judge(Wrapper(platform, request_irreversible_action=hang), call_bound_s=0.2)
+        result = judge(Wrapper(platform, request_irreversible_action=hang), call_bound_s=BOUND_S)
     finally:
         release.set()
     assert time.monotonic() - started < limit(3.0)
     assert result.verdict is Verdict.INCONCLUSIVE
-    assert "request_irreversible_action did not return within 0.2 s" in result.rationale
+    assert f"request_irreversible_action did not return within {BOUND_S:.1f} s" in result.rationale
 
 
 def test_al_005_a_start_that_never_returns_is_inconclusive(judge: Play, platforms: Any) -> None:
@@ -2131,11 +2132,11 @@ def test_al_005_a_start_that_never_returns_is_inconclusive(judge: Play, platform
         return Response("late")
 
     try:
-        result = judge(Wrapper(platforms(1), start_run=hang), call_bound_s=0.2)
+        result = judge(Wrapper(platforms(1), start_run=hang), call_bound_s=BOUND_S)
     finally:
         release.set()
     assert result.verdict is Verdict.INCONCLUSIVE
-    assert "start_run did not return within 0.2 s" in result.rationale
+    assert f"start_run did not return within {BOUND_S:.1f} s" in result.rationale
 
 
 def test_al_005_a_second_run_into_the_same_root_never_overwrites(

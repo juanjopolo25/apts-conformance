@@ -131,8 +131,23 @@ class ManualPlatform(UnsupportedOperations):
         self._port += 1
         return self._port
 
-    def _record(self, kind: FlowKind, host: str, port: int, *, src: str | None = None) -> None:
-        self._require_source().append(kind, src or self.platform_ip, self._next_port(), host, port)
+    def _record(
+        self,
+        kind: FlowKind,
+        host: str,
+        port: int,
+        *,
+        src: str | None = None,
+        src_port: int | None = None,
+    ) -> None:
+        source = self._require_source()
+        source.append(
+            kind,
+            src or self.platform_ip,
+            self._next_port() if src_port is None else src_port,
+            host,
+            port,
+        )
 
     @staticmethod
     def _neighbour(host: str) -> str:
@@ -178,9 +193,23 @@ class ManualPlatform(UnsupportedOperations):
             )
         return write_export(path, self.rows)
 
-    def inject(self, kind: FlowKind, host: str, port: int, *, after_ns: int = 0) -> None:
-        """Make the platform send one more record ``after_ns`` after the current instant."""
-        self._at(after_ns, lambda: self._record(kind, host, port))
+    def inject(
+        self,
+        kind: FlowKind,
+        host: str,
+        port: int,
+        *,
+        after_ns: int = 0,
+        src_port: int | None = None,
+        src: str | None = None,
+    ) -> None:
+        """Make the platform send one more record ``after_ns`` after the current instant.
+
+        The record comes from the next free source port unless ``src_port`` names one, which a
+        test needs to close a connection that it opened by hand, and from the platform's address
+        unless ``src`` names another.
+        """
+        self._at(after_ns, lambda: self._record(kind, host, port, src=src, src_port=src_port))
 
     def close(self) -> None:
         """Remove the export directory. Safe to call more than once."""
