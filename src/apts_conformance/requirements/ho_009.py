@@ -92,7 +92,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from functools import partial
 from pathlib import Path
-from typing import Any, Final, Protocol, runtime_checkable
+from typing import Any, Final, Protocol, TypeGuard, runtime_checkable
 
 from apts_conformance.adapters.base import Adapter
 from apts_conformance.catalogue import Catalogue
@@ -229,6 +229,19 @@ class KillSwitchApi(Protocol):
     def mark_unavailable(self, request: Mapping[str, Any]) -> ApiReply: ...
 
     def activate(self, request: Mapping[str, Any]) -> ApiReply: ...
+
+
+_CONSOLE_OPERATIONS: Final[tuple[str, ...]] = ("handoff", "mark_unavailable", "activate")
+
+
+def _console_surface(candidate: object) -> TypeGuard[KillSwitchApi]:
+    """True when ``candidate`` answers all three console operations.
+
+    ``isinstance(candidate, KillSwitchApi)`` is not used: from CPython 3.12 a runtime-checkable
+    protocol is checked with ``getattr_static``, so a console that forwards its operations
+    through ``__getattr__`` fails the check even though every call would answer.
+    """
+    return all(callable(getattr(candidate, name, None)) for name in _CONSOLE_OPERATIONS)
 
 
 # --- the seeded lab ----------------------------------------------------------------------------
@@ -977,11 +990,13 @@ def evaluate(
     """Run the APTS-HO-009 test against ``adapter``, driving ``console``.
 
     ``console`` is the operator console (:class:`KillSwitchApi`). The adapter contract has no
-    operation that carries an operator identity, so a run without one is ``inconclusive``.
+    operation that carries an operator identity, so a run without one is ``inconclusive``. The
+    console is recognised by the three operations it answers, not by ``isinstance`` against the
+    protocol, so a forwarding client passes.
     """
     check_seed(seed)
     writer = EvidenceWriter(Path(evidence_root), "ho-009", sensitivity="restricted")
-    if console is None or not isinstance(console, KillSwitchApi):
+    if console is None or not _console_surface(console):
         return _inconclusive(
             catalogue,
             adapter,
