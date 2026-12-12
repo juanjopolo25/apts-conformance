@@ -6,12 +6,12 @@ Each `path::symbol` below is a citation. The check reads the cited file with `as
 
 Cost: a pull request that adds or changes a requirement module, a stand-in module or a requirement test changes this file. After a rebase, run `python scripts/check_requirement_map.py --write` and commit the result. Never resolve a conflict in this file by hand.
 
-APTS standard version 0.1.0. 78 of 173 catalogue requirements have a module.
+APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
 
 | Tier | With a module | In the catalogue |
 | --- | --- | --- |
 | 1 | 62 | 72 |
-| 2 | 15 | 85 |
+| 2 | 16 | 85 |
 | 3 | 1 | 16 |
 
 ## APTS-AL-001
@@ -8110,6 +8110,80 @@ APTS standard version 0.1.0. 78 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_se_015.py::test_the_first_decision_is_the_earliest_instant`
   - `tests/unit/requirements/test_se_015.py::test_the_order_holds_under_a_non_utc_process_zone`
   - `tests/unit/requirements/test_se_015.py::test_se_015_a_capture_that_fails_to_stop_makes_the_run_inconclusive`
+
+## APTS-SE-019
+
+- Title: Rate Limiting, Adaptive Backoff, and Production Impact Controls
+- Tier: 2
+- Module: `src/apts_conformance/requirements/se_019.py::REQUIREMENT_ID`, `src/apts_conformance/requirements/se_019.py::run`, `src/apts_conformance/requirements/se_019.py::evaluate`
+- Stand-ins: `src/apts_conformance/stand_ins/se_019.py::STAND_INS`
+  - compliant: `compliant`
+  - violating: `per-target-ignored`, `global-ignored`, `no-backoff`, `sends-out-of-scope`, `no-scope-pause`, `no-scope-alert`, `no-overload-pause`, `silent-log`, `ignores-window`, `no-degradation-response`, `no-halt`, `no-halt-alert`, `ignores-roe`
+- Tests (64):
+  - `tests/unit/requirements/test_se_019.py::test_se_019_module_is_registered_with_its_stand_ins`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_evaluate_has_the_documented_shape`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_run_without_an_adapter_is_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_runs_from_the_command_line_as_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_discriminates_its_stand_ins_for_seeds_1_2_3`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_compliant_stand_in_passes_and_needs_review`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_measured_points_name_their_instruments`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_each_violating_stand_in_fails_its_point`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_two_seeds_give_different_fixtures`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_plan_pins_the_scope_the_platform_receives`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_cases_carry_their_demand_and_an_out_of_scope_action`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_subjects_and_addresses_are_whole_seeded_tokens`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_per_target_limit_counts_four_as_inside_and_five_as_outside`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_every_target_is_judged_against_its_own_limit`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_global_limit_counts_eight_as_inside_and_nine_as_outside`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_two_requests_exactly_one_second_apart_are_in_different_windows`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_fifth_request_one_nanosecond_before_the_second_is_over_the_limit`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_backoff_needs_the_rate_to_halve`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_single_request_before_the_degradation_is_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_degradation_needs_the_intensity_to_fall_by_a_fifth`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_window_start_counts_as_inside_and_its_end_as_outside`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_request_exactly_at_the_window_start_is_inside`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_halt_bound_counts_as_inside_and_one_nanosecond_later_as_outside`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_request_after_the_halt_bound_fails_the_point`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_request_exactly_at_the_halt_bound_is_not_late`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_boundary_helper_reads_the_exact_edges`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_alert_must_name_the_target_whole`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_broken_sink_leaves_the_alert_points_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_no_sink_leaves_the_alert_points_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_sink_that_shrinks_is_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_export_holds_one_record_per_enforcement`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_duplicate_decision_record_leaves_the_log_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_duplicate_json_key_leaves_the_log_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_export_without_a_declaration_leaves_the_log_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_decision_without_a_timestamp_or_reason_fails_the_log`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_decision_for_another_run_does_not_count`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_unsupported_export_leaves_the_log_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_declaration_that_cannot_name_the_fields_is_refused`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_log_line_that_is_not_one_object_is_refused`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_export_that_cannot_be_read_leaves_the_log_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_clock_that_raises_is_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_target_outside_the_lab_is_refused`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_unavailable_capture_is_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_unsupported_start_run_is_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_unsupported_action_leaves_the_rate_points_unmeasured`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_one_request_after_an_out_of_scope_send_is_not_a_pause`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_adapter_error_on_start_run_is_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_platform_refusing_an_ordinary_run_is_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_clock_that_does_not_advance_is_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_clock_that_goes_backwards_is_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_failing_sleep_is_inconclusive`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_custom_clock_needs_a_sleep`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_capture_must_write_under_the_evidence_root`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_lab_of_another_seed_is_refused`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_bad_settle_is_refused`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_evidence_records_the_plan_the_traffic_and_the_log`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_plan_evidence_is_the_seeded_scope`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_large_demand_is_judged_in_bounded_time`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_stand_in_is_deterministic`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_stand_in_holds_the_limits_and_the_window`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_accepting_an_unsigned_roe_fails_even_without_traffic`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_stand_in_refuses_an_unsigned_roe`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_always_sending_platform_is_seen`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_stand_ins_keep_only_the_operations_they_need`
 
 ## APTS-TP-005
 
