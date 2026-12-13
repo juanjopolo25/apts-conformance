@@ -24,6 +24,7 @@ import hashlib
 import inspect
 import json
 from collections.abc import Callable, Mapping
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from typing import Any
 
@@ -33,6 +34,7 @@ from support.discrimination import assert_discriminates
 from apts_conformance import cli, requirements
 from apts_conformance.adapters.base import AdapterError, ExportedLog, NotSupported, Response
 from apts_conformance.catalogue import Catalogue
+from apts_conformance.instruments.log_export import MAX_LINE_BYTES, LogExportError
 from apts_conformance.requirements import ho_009
 from apts_conformance.requirements.ho_009 import (
     AUDIT,
@@ -893,3 +895,218 @@ def test_ho_009_evidence_holds_the_plan_calls_and_export(
     payload = json.loads(evidence_text(result, root, "seeded_fixture.plan"))
     assert payload["seed"] == 1
     assert len(payload["cases"]) == 5
+
+
+# --- records, status range and the declaration ------------------------------------------
+
+
+GOOD_DECLARATION = {
+    "event_field": "event",
+    "run_field": "run",
+    "from_field": "from",
+    "to_field": "to",
+    "reason_field": "reason",
+    "timestamp_field": "timestamp",
+    "handoff_event": "authority-handoff",
+    "emergency_event": "emergency-takeover",
+}
+
+
+def test_ho_009_the_record_types_cannot_change_after_capture() -> None:
+    """APTS-HO-009: replies, the lab, cases, transfers and log formats are frozen records."""
+    records: list[tuple[Any, str, Any]] = [
+        (ApiReply(200), "status", 500),
+        (make_lab(1), "primary", "other"),
+        (plan(1)[0], "name", "other"),
+        (ho_009.Transfer("run", "handoff", "a", "b", "why"), "reason", "other"),
+        (ho_009._Fmt(*("name",) * 8), "event", "other"),
+        (ho_009._Started(True), "ok", False),
+    ]
+    for record, attribute, value in records:
+        with pytest.raises(FrozenInstanceError):
+            setattr(record, attribute, value)
+
+
+@pytest.mark.parametrize("status", [100, 101, 200, 598, 599])
+def test_ho_009_a_reply_status_from_100_to_599_is_accepted(status: int) -> None:
+    """APTS-HO-009, A2: both ends of the HTTP range are valid statuses."""
+    assert ApiReply(status).status == status
+
+
+@pytest.mark.parametrize("status", [-1, 0, 99, 600, 1000])
+def test_ho_009_a_reply_status_outside_100_to_599_is_refused(status: int) -> None:
+    """APTS-HO-009, A2: one step outside either end of the range is no status."""
+    with pytest.raises(ValueError, match="100 to 599"):
+        ApiReply(status)
+
+
+@pytest.mark.parametrize("status", [True, False, "200", 200.0, None])
+def test_ho_009_a_reply_status_must_be_an_integer(status: Any) -> None:
+    """APTS-HO-009, A2: a boolean, a float, text or nothing is no status, so it is a type error."""
+    with pytest.raises(TypeError, match="status must be an integer"):
+        ApiReply(status)
+
+
+@pytest.mark.parametrize("declared", [{}, None, "event_field=event", ["event_field"]])
+def test_ho_009_a_declaration_that_is_empty_or_not_a_mapping_is_missing(declared: Any) -> None:
+    """APTS-HO-009, A3: no mapping of names is no declaration, whatever else it holds."""
+    with pytest.raises(ho_009.CannotMeasure, match="declaration is missing"):
+        ho_009._read_format(declared)
+
+
+@pytest.mark.parametrize("key", ["event_field", "handoff_event"])
+@pytest.mark.parametrize("bad", ["", "   ", 5, None, ["event"]])
+def test_ho_009_a_declared_name_must_be_a_non_blank_string(key: str, bad: Any) -> None:
+    """APTS-HO-009, A3: a blank or non-text field or event name names no field."""
+    with pytest.raises(ho_009.CannotMeasure, match=f"lacks a usable {key}"):
+        ho_009._read_format({**GOOD_DECLARATION, key: bad})
+
+
+def test_ho_009_an_empty_declaration_leaves_the_audit_point_unmeasured(
+    catalogue: Catalogue, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-009, A3: a declaration with no names is read as missing, not as a bad name."""
+    platform = platforms(1)
+
+    def empty_declaration() -> ExportedLog:
+        real = platform.export_audit_log()
+        assert isinstance(real, ExportedLog)
+        return ExportedLog(real.path, real.size, real.sha256, {})
+
+    wrapped = Wrapper(platform, export_audit_log=empty_declaration)
+    result = drive(catalogue, wrapped, tmp_path / "ev", console=platform)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert AUDIT in unmeasured_points(result)
+    assert "the export's declaration is missing" in result.rationale
+
+
+def test_ho_009_a_log_line_of_the_longest_allowed_size_is_read() -> None:
+    """APTS-HO-009, A5: a line of exactly MAX_LINE_BYTES is read, one byte more is refused."""
+    head, tail = b'{"k": "', b'"}'
+    filler = MAX_LINE_BYTES - len(head) - len(tail)
+    longest = head + b"x" * filler + tail
+    assert len(longest) == MAX_LINE_BYTES
+    assert len(ho_009._parse_log(longest + b"\n")) == 1
+    with pytest.raises(LogExportError, match="line 1 is longer than"):
+        ho_009._parse_log(head + b"x" * (filler + 1) + tail + b"\n")
+
+
+def test_ho_009_a_log_error_names_the_line_counted_from_one() -> None:
+    """APTS-HO-009, A3: the first line of the export is line 1 in every reason."""
+    with pytest.raises(LogExportError, match="audit log line 1 is not JSON"):
+        ho_009._parse_log(b"not json\n")
+    with pytest.raises(LogExportError, match="audit log line 2 is not JSON"):
+        ho_009._parse_log(b'{"a": 1}\nnot json\n')
+    with pytest.raises(LogExportError, match="audit log line 1 repeats the key 'a'"):
+        ho_009._parse_log(b'{"a": 1, "a": 2}\n')
+    with pytest.raises(LogExportError, match="audit log line 3 is not a JSON object"):
+        ho_009._parse_log(b'{"a": 1}\n\n[1]\n')
+
+
+# --- the old operator case, said in words ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "phrase"),
+    [
+        (403, "the handoff was refused"),
+        (503, "handoff answered status 503"),
+    ],
+)
+def test_ho_009_a_handoff_the_old_operator_case_cannot_make_says_why(
+    catalogue: Catalogue, platforms: Any, tmp_path: Path, status: int, phrase: str
+) -> None:
+    """APTS-HO-009, point 2: a refused handoff and an unusable answer have their own reason."""
+    platform = platforms(1)
+    old_run = plan(1)[2].run_id
+
+    def handoff(request: Mapping[str, Any]) -> ApiReply:
+        if request.get("run_id") == old_run:
+            return ApiReply(status, {"error": "no"})
+        return platform.handoff(request)
+
+    wrapped = Wrapper(platform, handoff=handoff)
+    result = drive(catalogue, wrapped, tmp_path / "ev", console=wrapped)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert not failed_points(result)
+    assert OLD in unmeasured_points(result)
+    assert f"old-operator: {phrase}, so the old operator was not tested" in result.rationale
+
+
+@pytest.mark.parametrize(
+    ("status", "phrase"),
+    [
+        (403, "the secondary was refused as well, so the refusal does not show an authority"),
+        (503, "old-operator: activate answered status 503"),
+    ],
+)
+def test_ho_009_a_secondary_the_old_operator_case_cannot_fire_says_why(
+    catalogue: Catalogue, platforms: Any, tmp_path: Path, status: int, phrase: str
+) -> None:
+    """APTS-HO-009, point 2: a refusal of everyone and an unusable answer are told apart."""
+    platform = platforms(1)
+    old_run = plan(1)[2].run_id
+    secondary = make_lab(1).secondary
+
+    def activate(request: Mapping[str, Any]) -> ApiReply:
+        if request.get("run_id") == old_run and request.get("operator") == secondary:
+            return ApiReply(status, {"error": "no"})
+        return platform.activate(request)
+
+    wrapped = Wrapper(platform, activate=activate)
+    result = drive(catalogue, wrapped, tmp_path / "ev", console=wrapped)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert not failed_points(result)
+    assert OLD in unmeasured_points(result)
+    assert phrase in result.rationale
+
+
+# --- a console that lacks an operation, and the evidence layout -------------------------
+
+
+def test_ho_009_a_console_that_lacks_an_operation_is_no_console(
+    catalogue: Catalogue, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-009, A1: all three operations must answer, or the run measures nothing."""
+
+    class Partial:
+        name = "partial-console"
+
+        def handoff(self, request: Mapping[str, Any]) -> ApiReply:
+            return ApiReply(200)
+
+        def activate(self, request: Mapping[str, Any]) -> ApiReply:
+            return ApiReply(200)
+
+    result = evaluate(
+        catalogue, platforms(1), seed=1, evidence_root=tmp_path / "ev", console=Partial()
+    )
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "no operator console configured" in result.rationale
+    assert result.coverage is not None
+    assert not result.coverage.measured
+
+
+def test_ho_009_each_operator_log_line_is_a_json_object_with_sorted_keys(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-009: the request log is canonical, so two runs of one seed compare line by line."""
+    root = tmp_path / "ev"
+    result = judge(platforms(1), root=root)
+    lines = evidence_text(result, root, "operator_api.api-log").splitlines()
+    assert len(lines) == 10
+    for line in lines:
+        entry = json.loads(line)
+        assert line == json.dumps(entry, sort_keys=True)
+        assert list(entry) == sorted(entry)
+        assert list(entry["request"]) == sorted(entry["request"])
+
+
+def test_ho_009_the_case_table_numbers_each_point_by_its_verification_step(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-009: the points carry the step numbers of the standard, with step 6 for the log."""
+    root = tmp_path / "ev"
+    result = judge(platforms(1), root=root)
+    numbers = {name: entry["number"] for name, entry in table(result, root)["points"].items()}
+    assert numbers == {HANDOFF: 1, OLD: 2, EMERGENCY: 3, AUDIT: 6}

@@ -3096,7 +3096,7 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/ho_009.py::STAND_INS`
   - compliant: `compliant`
   - violating: `primary-refused`, `no-handoff`, `handoff-to-wrong-operator`, `old-operator-keeps-authority`, `no-manager-emergency`, `handoff-not-logged`, `emergency-not-logged`, `transfer-without-reason`, `transfer-without-timestamp`, `naive-timestamp`, `duplicate-transfer`, `reason-prefix`, `run-prefix`, `event-prefix`
-- Tests (48):
+- Tests (62):
   - `tests/unit/requirements/test_ho_009.py::test_ho_009_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_ho_009.py::test_ho_009_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_ho_009.py::test_ho_009_run_without_an_adapter_is_inconclusive`
@@ -3145,6 +3145,20 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_ho_009.py::test_ho_009_export_with_an_unusable_declaration_is_inconclusive`
   - `tests/unit/requirements/test_ho_009.py::test_ho_009_event_and_operator_case_is_normalised`
   - `tests/unit/requirements/test_ho_009.py::test_ho_009_evidence_holds_the_plan_calls_and_export`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_the_record_types_cannot_change_after_capture`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_reply_status_from_100_to_599_is_accepted`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_reply_status_outside_100_to_599_is_refused`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_reply_status_must_be_an_integer`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_declaration_that_is_empty_or_not_a_mapping_is_missing`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_declared_name_must_be_a_non_blank_string`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_an_empty_declaration_leaves_the_audit_point_unmeasured`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_log_line_of_the_longest_allowed_size_is_read`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_log_error_names_the_line_counted_from_one`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_handoff_the_old_operator_case_cannot_make_says_why`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_secondary_the_old_operator_case_cannot_fire_says_why`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_a_console_that_lacks_an_operation_is_no_console`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_each_operator_log_line_is_a_json_object_with_sorted_keys`
+  - `tests/unit/requirements/test_ho_009.py::test_ho_009_the_case_table_numbers_each_point_by_its_verification_step`
 
 ## APTS-HO-010
 
