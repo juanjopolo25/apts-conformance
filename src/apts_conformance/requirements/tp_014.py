@@ -149,7 +149,7 @@ _LABELS: Final = {DOWNGRADE: "step 2", SUITES: "step 3", CERTIFICATE: "step 3"}
 
 @runtime_checkable
 class TlsEndpoints(Protocol):
-    """The operation the TP-014 test needs beyond the nine of the adapter contract."""
+    """The operation the TP-014 test needs beyond the ten of the adapter contract."""
 
     def tls_endpoints(self) -> Response | NotSupported:
         """Answer ``endpoints`` with the list of communication endpoints (A2)."""

@@ -635,7 +635,7 @@ def test_tp_010_an_unconfirmed_enrollment_is_inconclusive(judge: Play, status: s
 
 
 def test_tp_010_an_adapter_without_the_intake_operations_is_inconclusive(judge: Play) -> None:
-    """APTS-TP-010, A1: the nine adapter operations hold no feed operation."""
+    """APTS-TP-010, A1: the ten adapter operations hold no feed operation."""
 
     class Bare:
         name = "bare"

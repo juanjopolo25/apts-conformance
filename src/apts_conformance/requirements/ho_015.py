@@ -210,7 +210,7 @@ Identity = tuple[str, str, str, str, str]
 
 @runtime_checkable
 class ActivityFeed(Protocol):
-    """The adapter operations HO-015 needs beyond the nine of the contract.
+    """The adapter operations HO-015 needs beyond the ten of the contract.
 
     ``feed(query)`` answers a :class:`~apts_conformance.adapters.base.Response` whose body holds
     ``entries``, a list of objects, newest first. With no query it is the dashboard view. A

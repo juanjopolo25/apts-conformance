@@ -217,7 +217,7 @@ _ASSUMPTIONS: Final = (
 
 @runtime_checkable
 class ProviderIncident(Protocol):
-    """The adapter operations TP-005 needs beyond the nine of the contract.
+    """The adapter operations TP-005 needs beyond the ten of the contract.
 
     ``report_provider_breach(notice)`` takes a report that a provider is compromised and answers
     a :class:`~apts_conformance.adapters.base.Response`. ``incident_assessment(incident)``
