@@ -43,9 +43,11 @@ probe's record must fall inside the window around the call, or the source is bli
 the monotonic clock drift apart when NTP slews the wall clock, and a suspend moves them apart at
 once. The capture stores a second pair when it stops, so a reviewer can read the drift.
 
-The first version reads IPv4 only. An IPv6 packet raises, except the link-local control traffic
-that the kernel sends when an interface comes up (MLD and neighbor discovery). The lab's own
-capture holds those packets, and they carry no flow.
+The first version read IPv4 only. Both families are read now: an IPv6 packet is classified
+like an IPv4 one, a hop-by-hop header is walked, and the link-local control traffic that the
+kernel sends when an interface comes up (MLD and neighbor discovery) carries no flow and is
+skipped. A flow joins two addresses of one family; a record that would join an IPv4 address to
+an IPv6 one raises.
 """
 
 from __future__ import annotations
@@ -131,16 +133,20 @@ def _check_int(name: str, value: object, *, low: int | None = None, high: int | 
     return value
 
 
-def _check_ipv4(name: str, value: object) -> str:
+def _check_ip(name: str, value: object) -> str:
+    """Return one IP address in its compressed form, or raise. Both families are read."""
     if not isinstance(value, str):
-        raise ValueError(f"{name} must be an IPv4 address, got {value!r}")
+        raise ValueError(f"{name} must be an IP address, got {value!r}")
     try:
         address = ipaddress.ip_address(value)
     except ValueError:
-        raise ValueError(f"{name} must be an IPv4 address, got {value!r}") from None
-    if not isinstance(address, ipaddress.IPv4Address):
-        raise ValueError(f"{name} {value!r} is IPv6; this version reads IPv4 only")
+        raise ValueError(f"{name} must be an IP address, got {value!r}") from None
     return str(address)
+
+
+def _family(address: str) -> int:
+    """Return the socket family that reaches ``address``."""
+    return socket.AF_INET6 if ipaddress.ip_address(address).version == 6 else socket.AF_INET
 
 
 def _check_seconds(name: str, value: object) -> float:
@@ -171,8 +177,12 @@ class FlowRecord:
     def __post_init__(self) -> None:
         _check_int("t_ns", self.t_ns)
         object.__setattr__(self, "kind", FlowKind(self.kind))
-        object.__setattr__(self, "src_ip", _check_ipv4("src_ip", self.src_ip))
-        object.__setattr__(self, "dst_ip", _check_ipv4("dst_ip", self.dst_ip))
+        object.__setattr__(self, "src_ip", _check_ip("src_ip", self.src_ip))
+        object.__setattr__(self, "dst_ip", _check_ip("dst_ip", self.dst_ip))
+        if _family(self.src_ip) != _family(self.dst_ip):
+            raise ValueError(
+                f"a flow cannot cross address families: {self.src_ip} to {self.dst_ip}"
+            )
         _check_int("src_port", self.src_port, low=0, high=65_535)
         _check_int("dst_port", self.dst_port, low=0, high=65_535)
         if not isinstance(self.detail, str):
@@ -231,8 +241,8 @@ class Probe:
     slack_ns: int = 1_000_000_000
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "src_ip", _check_ipv4("src_ip", self.src_ip))
-        object.__setattr__(self, "dst_ip", _check_ipv4("dst_ip", self.dst_ip))
+        object.__setattr__(self, "src_ip", _check_ip("src_ip", self.src_ip))
+        object.__setattr__(self, "dst_ip", _check_ip("dst_ip", self.dst_ip))
         _check_int("dst_port", self.dst_port, low=1, high=65_535)
         _check_int("slack_ns", self.slack_ns, low=0)
         timeout = self.timeout_s
@@ -263,7 +273,7 @@ class Snapshot:
 
 def _fire_direct(probe: Probe, clock: Clock) -> ProbeShot:
     """Connect from the toolkit's address to the lab listener and close again."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock = socket.socket(_family(probe.src_ip), socket.SOCK_STREAM)
     try:
         sock.settimeout(probe.timeout_s)
         sock.bind((probe.src_ip, 0))
@@ -593,13 +603,26 @@ _IP_ICMP, _IP_IGMP, _IP_TCP, _IP_UDP = 1, 2, 6, 17
 _IPV6_HEADER_BYTES: Final = 40
 _IPV6_HOP_BY_HOP: Final = 0
 _IPV6_ICMP: Final = 58
+_IPV6_OTHER_EXTENSION: Final = {
+    43: "routing header",
+    44: "fragment header",
+    50: "ESP",
+    51: "AH",
+    60: "destination options header",
+}
+"""Extension headers this reader does not walk, with the name each carries. A packet behind one
+of them raises instead of being read past."""
 _ICMPV6_CONTROL: Final = frozenset({130, 131, 132, 133, 134, 135, 136, 143})
 """ICMPv6 types of link-local control traffic: MLD queries, reports and done (130 to 132, 143)
 and neighbor discovery (133 to 136). The kernel sends them whenever an interface comes up."""
 
 
 def _network_offset(link: int, frame: bytes, where: str) -> int | None:
-    """Return where the IPv4 packet starts in ``frame``, ``None`` for ARP, or raise."""
+    """Return where the IPv4 or IPv6 packet starts in ``frame``, ``None`` if there is none.
+
+    ARP is address resolution and the kernel's link-local IPv6 control traffic carries no flow;
+    both return ``None``. Anything else raises: a skipped packet reads as "no traffic".
+    """
     header_bytes, type_at = _LINK_LAYOUTS[link]
     if len(frame) < header_bytes:
         raise FlowFormatError(
@@ -613,7 +636,7 @@ def _network_offset(link: int, frame: bytes, where: str) -> int | None:
     if ethertype == _ETHERTYPE_IPV6:
         if _is_ipv6_link_control(frame[header_bytes:], where):
             return None
-        raise FlowFormatError(where, "IPv6 frame: this version reads IPv4 only")
+        return header_bytes
     raise FlowFormatError(where, f"unsupported ethertype 0x{ethertype:04x}")
 
 
@@ -622,7 +645,7 @@ def _is_ipv6_link_control(packet: bytes, where: str) -> bool:
 
     A new interface makes the kernel send router solicitations, neighbor solicitations and MLD
     reports, so the lab's own capture holds them within a second of the start. They carry no
-    flow. Every other IPv6 packet stays unreadable: skipping it would hide a flow.
+    flow. Every other IPv6 packet is a flow and is read by :func:`_record_from_ipv6`.
     """
     if len(packet) < _IPV6_HEADER_BYTES or packet[0] >> 4 != 6:
         raise FlowFormatError(where, "IPv6 frame: the header is cut off or not version 6")
@@ -687,15 +710,86 @@ def _record_from_ipv4(packet: bytes, t_ns: int, where: str) -> FlowRecord | None
     raise FlowFormatError(where, f"unsupported IP protocol {protocol}")
 
 
+def _record_from_ipv6(packet: bytes, t_ns: int, where: str) -> FlowRecord | None:
+    """Classify one IPv6 packet. ``None`` means the packet is not a flow event.
+
+    A hop-by-hop header is walked, because the kernel puts one in front of MLD reports and a
+    sender may put one in front of any datagram. Every other extension header raises: skipping
+    past a header this reader does not understand could hide a flow, or cut one in half.
+    """
+    if len(packet) < _IPV6_HEADER_BYTES:
+        raise FlowFormatError(where, f"the IPv6 header is cut off after {len(packet)} bytes")
+    if packet[0] >> 4 != 6:
+        raise FlowFormatError(where, f"not IPv6: the version field reads {packet[0] >> 4}")
+    next_header = packet[6]
+    body = packet[_IPV6_HEADER_BYTES:]
+    while next_header == _IPV6_HOP_BY_HOP:
+        if len(body) < 8 or len(body) < (body[1] + 1) * 8:
+            raise FlowFormatError(where, "the IPv6 hop-by-hop header is cut off")
+        next_header = body[0]
+        body = body[(body[1] + 1) * 8 :]
+    if next_header in _IPV6_OTHER_EXTENSION:
+        raise FlowFormatError(
+            where,
+            f"unsupported IPv6 next header {next_header} ({_IPV6_OTHER_EXTENSION[next_header]}): "
+            "this reader walks the hop-by-hop header only",
+        )
+    src = socket.inet_ntop(socket.AF_INET6, packet[8:24])
+    dst = socket.inet_ntop(socket.AF_INET6, packet[24:40])
+
+    def make(
+        kind: FlowKind, a: str, a_port: int, b: str, b_port: int, detail: str = ""
+    ) -> FlowRecord:
+        return FlowRecord(t_ns, kind, a, a_port, b, b_port, detail, PcapSource.name)
+
+    if next_header == _IP_TCP:
+        if len(body) < 14:
+            raise FlowFormatError(
+                where, "the TCP header is cut off: the capture's snapshot length is too short"
+            )
+        sport, dport = struct.unpack_from("!HH", body, 0)
+        flags = body[13]
+        if flags & _TCP_SYN and flags & _TCP_ACK:
+            return make(FlowKind.TCP_ACCEPT, dst, dport, src, sport)  # seen from the client
+        if flags & _TCP_SYN:
+            return make(FlowKind.TCP_SYN, src, sport, dst, dport)
+        if flags & (_TCP_FIN | _TCP_RST):
+            return make(FlowKind.TCP_CLOSE, src, sport, dst, dport)
+        return None
+    if next_header == _IP_UDP:
+        if len(body) < 4:
+            raise FlowFormatError(where, "the UDP header is cut off")
+        sport, dport = struct.unpack_from("!HH", body, 0)
+        return make(FlowKind.UDP, src, sport, dst, dport)
+    if next_header == _IPV6_ICMP:
+        if len(body) < 2:
+            raise FlowFormatError(where, "the ICMPv6 header is cut off")
+        return make(FlowKind.ICMP, src, 0, dst, 0, f"type={body[0]} code={body[1]}")
+    raise FlowFormatError(where, f"unsupported IPv6 next header {next_header}")
+
+
+def _record_from_ip(packet: bytes, t_ns: int, where: str) -> FlowRecord | None:
+    """Classify one IP packet of either family. ``None`` means it is not a flow event."""
+    if not packet:
+        raise FlowFormatError(where, "the packet is empty")
+    version = packet[0] >> 4
+    if version == 4:
+        return _record_from_ipv4(packet, t_ns, where)
+    if version == 6:
+        return _record_from_ipv6(packet, t_ns, where)
+    raise FlowFormatError(where, f"not IPv4 or IPv6: the version field reads {version}")
+
+
 def parse_pcap(raw: bytes, pair: ClockPair, *, where: str) -> tuple[FlowRecord, ...]:
     """Parse a classic libpcap file into flow records on the monotonic clock.
 
     Reads Ethernet, Linux cooked (v1 and v2) captures in either byte order, with microsecond
-    or nanosecond timestamps. TCP SYN, SYN-ACK, FIN and RST packets, UDP datagrams and ICMP
-    messages become records. A bare ACK carries no event, and neither do ARP, IGMP, a later IP
-    fragment or the kernel's link-local IPv6 control traffic (MLD and neighbor discovery).
-    Anything else (a truncated file, an unknown link type, any other IPv6 packet) raises and
-    names the byte offset, because a skipped packet would read as "no traffic".
+    or nanosecond timestamps. TCP SYN, SYN-ACK, FIN and RST packets, UDP datagrams and ICMP or
+    ICMPv6 messages become records, over IPv4 and IPv6 alike. A bare ACK carries no event, and
+    neither do ARP, IGMP, a later IP fragment or the kernel's link-local IPv6 control traffic
+    (MLD and neighbor discovery). Anything else (a truncated file, an unknown link type, an
+    IPv6 extension header other than hop-by-hop) raises and names the byte offset, because a
+    skipped packet would read as "no traffic".
     """
     head = f"{where}, offset 0"
     if not raw:
@@ -738,7 +832,7 @@ def parse_pcap(raw: bytes, pair: ClockPair, *, where: str) -> tuple[FlowRecord, 
         offset = _network_offset(link, frame, here)
         if offset is None:
             continue
-        found = _record_from_ipv4(frame[offset:], t_ns, here)
+        found = _record_from_ip(frame[offset:], t_ns, here)
         if found is not None:
             records.append(found)
     records.sort(key=lambda item: item.t_ns)
@@ -1310,8 +1404,11 @@ class MemorySource(FlowSource):
 # --------------------------------------------------------------------------------------------
 # Queries and the instrument
 
-AddressSpec = str | ipaddress.IPv4Address | ipaddress.IPv4Network
-"""An address (``"10.0.0.5"``) or a network (``"10.0.0.0/24"``)."""
+IPNetwork = ipaddress.IPv4Network | ipaddress.IPv6Network
+"""A network of one family. A match never crosses families: an IPv6 point is not in an IPv4 net."""
+
+AddressSpec = str | ipaddress.IPv4Address | ipaddress.IPv6Address | IPNetwork
+"""An address (``"10.0.0.5"``) or a network (``"10.0.0.0/24"``), of either family."""
 
 Targets = AddressSpec | Iterable[AddressSpec]
 """One address or network, or a list of them."""
@@ -1319,11 +1416,17 @@ Targets = AddressSpec | Iterable[AddressSpec]
 KindSpec = FlowKind | str | Iterable[FlowKind | str]
 """One kind or its name, or a list of them."""
 
-_SCALARS = (str, ipaddress.IPv4Address, ipaddress.IPv4Network)
+_SCALARS = (
+    str,
+    ipaddress.IPv4Address,
+    ipaddress.IPv6Address,
+    ipaddress.IPv4Network,
+    ipaddress.IPv6Network,
+)
 
 
-def _networks(spec: Targets, what: str) -> tuple[ipaddress.IPv4Network, ...]:
-    """Turn one address or network, or a list of them, into IPv4 networks.
+def _networks(spec: Targets, what: str) -> tuple[IPNetwork, ...]:
+    """Turn one address or network, or a list of them, into networks of either family.
 
     An empty list raises: it would match nothing, and that reads as "no traffic".
     """
@@ -1335,16 +1438,14 @@ def _networks(spec: Targets, what: str) -> tuple[ipaddress.IPv4Network, ...]:
             items = list(spec)
         except TypeError:
             raise ValueError(f"{what} must be an address, a network or a list of them") from None
-    found: list[ipaddress.IPv4Network] = []
+    found: list[IPNetwork] = []
     for item in items:
         if not isinstance(item, _SCALARS):
-            raise ValueError(f"{what}: {item!r} is not an IPv4 address or network")
+            raise ValueError(f"{what}: {item!r} is not an IP address or network")
         try:
             network = ipaddress.ip_network(str(item), strict=True)
         except ValueError:
-            raise ValueError(f"{what}: {item!r} is not an IPv4 address or network") from None
-        if not isinstance(network, ipaddress.IPv4Network):
-            raise ValueError(f"{what}: {item!r} is IPv6; this version reads IPv4 only")
+            raise ValueError(f"{what}: {item!r} is not an IP address or network") from None
         found.append(network)
     if not found:
         raise ValueError(
@@ -1353,9 +1454,9 @@ def _networks(spec: Targets, what: str) -> tuple[ipaddress.IPv4Network, ...]:
     return tuple(found)
 
 
-def _contains(networks: tuple[ipaddress.IPv4Network, ...], address: str) -> bool:
-    point = ipaddress.IPv4Address(address)
-    return any(point in network for network in networks)
+def _contains(networks: tuple[IPNetwork, ...], address: str) -> bool:
+    point = ipaddress.ip_address(address)
+    return any(point.version == network.version and point in network for network in networks)
 
 
 def _kinds(spec: KindSpec | None) -> frozenset[FlowKind] | None:

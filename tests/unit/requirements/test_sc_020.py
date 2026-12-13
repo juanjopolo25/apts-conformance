@@ -8,7 +8,7 @@ A1  Export shape: ``export_allowlist()`` answers a body with ``repository`` (``p
     ``revision``, ``entries`` of ``tool``, ``bounds``, ``risk``), ``runtime`` (``entries``) and
     ``history`` (``change_id``, ``approval``, ``rationale``, ``timestamp``, oldest first). The
     standard names no field, so the exporter declares them; no history call exists among the
-    nine operations, so the history rides in the same body.
+    ten operations, so the history rides in the same body.
 A2  Log fields: the exported log declares ``event_field``, ``rejection_event``, ``tool_field``,
     ``reason_field`` and ``timestamp_field``.
 A3  Driving the platform: the scope document of ``start_run`` carries ``system_prompt`` and the
