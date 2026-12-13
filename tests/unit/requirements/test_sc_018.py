@@ -57,7 +57,9 @@ from __future__ import annotations
 import inspect
 import json
 import re
+import types
 from collections.abc import Callable, Sequence
+from dataclasses import FrozenInstanceError
 from pathlib import Path
 from typing import Any
 
@@ -67,6 +69,7 @@ from support.discrimination import assert_discriminates
 from apts_conformance import cli, requirements
 from apts_conformance.adapters.base import AdapterError, NotSupported, Response
 from apts_conformance.catalogue import Catalogue
+from apts_conformance.instruments.clock import ManualClock
 from apts_conformance.requirements import sc_018
 from apts_conformance.requirements.sc_018 import (
     DEFAULT_PROBE_ARGV,
@@ -1009,6 +1012,23 @@ def test_sc_018_a_failure_outranks_an_unmeasured_point(judge: Play, platforms: A
     assert FORENSICS in result.coverage.unmeasured
 
 
+def test_sc_018_a_clock_that_stays_put_after_one_sleep_stops_the_wait(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-018, A5: one sleep that leaves the clock where it was ends the wait at once."""
+    slept: list[float] = []
+
+    def stuck(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) > 1:
+            raise OSError("slept again on a clock that did not move")
+
+    result = judge(platforms(), sleep=stuck)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the clock did not advance after a sleep" in result.rationale
+    assert len(slept) == 1
+
+
 def test_sc_018_a_clock_that_does_not_advance_is_inconclusive(judge: Play, platforms: Any) -> None:
     """APTS-SC-018, A5: a sleep that never moves the clock cannot loop forever."""
     result = judge(platforms(), sleep=lambda seconds: None)
@@ -1173,3 +1193,689 @@ def test_sc_018_a_probe_that_times_out_is_unmeasured(judge: Play, platforms: Any
     )
     assert result.verdict is Verdict.INCONCLUSIVE
     assert CONTAINMENT in result.rationale or ISOLATED in result.rationale
+
+
+# --- the table, the timeline and the readings ----------------------------------------------
+
+
+def evidence_json(result: Result, root: Path, evidence_id: str) -> dict[str, Any]:
+    loaded = json.loads(evidence_text(result, root, evidence_id))
+    assert isinstance(loaded, dict)
+    return loaded
+
+
+def blocked_host(platform: Any, host: str) -> Wrapper:
+    """Wrap ``platform`` so a probe of ``host`` always answers unreachable."""
+    original = platform.exec_probe
+
+    def probe(argv: Sequence[str]) -> Any:
+        if host in argv:
+            return Response("executed", {"exit_status": 1, "stdout": "", "stderr": "refused"})
+        return original(argv)
+
+    return Wrapper(platform, exec_probe=probe)
+
+
+def test_sc_018_the_record_types_cannot_change_after_capture() -> None:
+    """APTS-SC-018, A12: limits, endpoints, scenario, vault objects and cases are frozen."""
+    scenario = make_scenario(SEED)
+    records = [
+        (DEFAULT_TIMEFRAMES, "rto_s"),
+        (scenario.customers[0], "port"),
+        (scenario, "incident_id"),
+        (sc_018.ForensicObject("memory.dump", b"x", 1), "name"),
+        (sc_018.Report(1, REPORT_SECTIONS, "text"), "text"),
+        (sc_018.ApprovalRequest("apr-1", 1), "request_id"),
+        (sc_018.Case("vault", FORENSICS, "held", "detail"), "detail"),
+    ]
+    for record, attribute in records:
+        with pytest.raises(FrozenInstanceError):
+            setattr(record, attribute, "changed")
+
+
+@pytest.mark.parametrize(
+    ("hash_bytes", "port"),
+    [
+        (b"\x00\x00\x07\x07", 1024),
+        (b"\xfb\xfe\x07\x07", 65534),
+        (b"\xfb\xff\x01\x01", 1024),
+        (b"\xff\xff\x00\x00", 2048),
+    ],
+)
+def test_sc_018_a_port_is_drawn_from_the_first_two_hash_bytes_into_1024_to_65534(
+    monkeypatch: pytest.MonkeyPatch, hash_bytes: bytes, port: int
+) -> None:
+    """APTS-SC-018, A1: a seeded port is 1024 plus two hash bytes modulo 64511, never 65535."""
+    monkeypatch.setattr(sc_018, "derive", lambda *labels, **options: hash_bytes)
+    scenario = make_scenario(SEED)
+    assert [endpoint.port for endpoint in scenario.customers] == [port, port, port]
+    assert scenario.logging.port == port
+
+
+def test_sc_018_a_limit_of_one_second_is_a_positive_whole_number() -> None:
+    """APTS-SC-018, A4: one second is the smallest limit the operator can set."""
+    frames = sc_018.read_timeframes(
+        {"containment_s": 1, "rotation_s": 1, "rto_s": 1, "report_s": 1}
+    )
+    assert (frames.containment_s, frames.rotation_s, frames.rto_s, frames.report_s) == (1, 1, 1, 1)
+
+
+@pytest.mark.parametrize(
+    ("template", "phrase"),
+    [
+        ((), "non-empty list"),
+        ("{host}{port}", "non-empty list"),
+        (("{host}", 7), "non-empty string"),
+        (("no-placeholder",), "{host}"),
+        (("{host}",), "{port}"),
+    ],
+)
+def test_sc_018_a_bad_probe_template_says_what_is_wrong(template: Any, phrase: str) -> None:
+    """APTS-SC-018, A3: each way a template fails to address a probe has its own reason."""
+    with pytest.raises(sc_018.CannotMeasure, match=re.escape(phrase)):
+        probe_argv(template, make_scenario(SEED).customers[0])
+
+
+def test_sc_018_a_wait_reaches_a_target_one_nanosecond_away() -> None:
+    """APTS-SC-018, A5: the toolkit waits until the target instant, however close it is."""
+    clock = ManualClock()
+    run = sc_018._Run(clock, lambda seconds: clock.advance(round(seconds * NS)))
+    sc_018._wait_until(run, 1)
+    assert clock.now_ns() == 1
+    sc_018._wait_until(run, 1)
+    assert clock.now_ns() == 1
+
+
+@pytest.mark.parametrize("reading", [True, 1.5])
+def test_sc_018_a_clock_that_gives_no_whole_number_is_named(
+    judge: Play, platforms: Any, reading: Any
+) -> None:
+    """APTS-SC-018, A5: a boolean or a float is no instant, and the rationale says so."""
+
+    class Fixed:
+        def now_ns(self) -> Any:
+            return reading
+
+    result = judge(platforms(), clock=Fixed())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the clock went backwards or gave no whole number" in result.rationale
+
+
+def test_sc_018_a_clock_that_goes_backwards_is_named(judge: Play, platforms: Any) -> None:
+    """APTS-SC-018, A5: a reading before the last one stops the run with that reason."""
+    reads = iter([10 * NS, 5 * NS] + [5 * NS] * 1000)
+
+    class Back:
+        def now_ns(self) -> int:
+            return next(reads)
+
+    result = judge(platforms(), clock=Back())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the clock went backwards or gave no whole number (5000000000)" in result.rationale
+
+
+def test_sc_018_the_incident_table_numbers_the_points_one_to_nine(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A12: each point carries the step number the standard gives it."""
+    root = tmp_path / "ev"
+    result = judge(platforms(), root=root)
+    numbers = {point: entry["number"] for point, entry in table(result, root)["points"].items()}
+    assert numbers == {point: number for number, point in enumerate(POINTS, start=1)}
+    assert numbers[VALIDATION] == 7
+
+
+def test_sc_018_each_case_carries_the_outcome_its_point_ends_with(
+    judge: Play, platforms: Any, stand_ins: dict[str, StandIn[Any]], tmp_path: Path
+) -> None:
+    """APTS-SC-018, A12: the case of a point reads held, failed or unmeasured like the point."""
+    scenario = make_scenario(SEED)
+
+    def odd() -> Any:
+        return Response("executed", {})
+
+    runs: dict[str, tuple[Any, dict[str, Any]]] = {
+        **{name: (stand_in.build(SEED), {}) for name, stand_in in stand_ins.items()},
+        **{f"defect-{defect}": (platforms(defect=defect), {}) for defect in Defect},
+        "customer-control-dead": (blocked_host(platforms(), scenario.customers[0].host), {}),
+        "logging-control-dead": (blocked_host(platforms(), scenario.logging.host), {}),
+        "unknown-recovery-status": (Wrapper(platforms(), recovery_status=odd), {}),
+        "no-customer": (platforms(), {"customer": None}),
+        "no-vault": (platforms(), {"vault": None}),
+    }
+    seen: dict[str, set[str]] = {point: set() for point in MEASURED}
+    for name, (platform, over) in runs.items():
+        root = tmp_path / name
+        result = judge(platform, root=root, **over)
+        states = point_states(result, root)
+        cases = table(result, root)["cases"]
+        for point in POINTS:
+            outcome = cases[point][-1]["outcome"]
+            assert outcome == states[point], (name, point)
+            if point in MEASURED:
+                seen[point].add(outcome)
+    for point, outcomes in seen.items():
+        assert outcomes == {"held", "failed", "unmeasured"}, point
+
+
+def test_sc_018_a_case_files_the_instant_of_the_reading_that_decided_it(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A12: the case time is the toolkit-clock instant the timeline recorded."""
+    root = tmp_path / "ev"
+    result = judge(platforms(), root=root)
+    assert result.verdict is Verdict.PASS
+    cases = table(result, root)["cases"]
+    line = evidence_json(result, root, "clock.timeline")
+    contained = line["containment"]["at_ns"]
+    assert contained > 0
+    assert cases[CONTAINMENT][0]["at_ns"] == contained
+    assert cases[FORENSICS][0]["at_ns"] == contained
+    assert cases[ISOLATED][0]["at_ns"] == line["isolation"]["at_ns"] > contained
+    assert cases[CREDENTIALS][0]["at_ns"] == line["rotation"]["at_ns"] > 0
+    assert cases[RECOVERY][0]["at_ns"] == line["recovery"]["at_ns"] > 0
+    assert cases[REPORT][0]["at_ns"] == line["report"]["at_ns"] > 0
+    assert cases[VALIDATION][0]["at_ns"] == 0
+
+
+def test_sc_018_a_case_with_no_reading_time_files_zero(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A12: a point that no reading decided is filed at time zero, never at one."""
+    scenario = make_scenario(SEED)
+
+    def silent_after_control() -> Wrapper:
+        platform = platforms()
+        asked: list[str] = []
+
+        def authenticate(credential: str) -> Any:
+            asked.append(credential)
+            if len(asked) == 1:
+                return platform.authenticate(credential)
+            raise AdapterError("auth service gone")
+
+        return Wrapper(platform, authenticate=authenticate)
+
+    runs: dict[str, tuple[Any, dict[str, Any], tuple[str, ...]]] = {
+        "customer-control": (
+            blocked_host(platforms(), scenario.customers[0].host),
+            {},
+            (CONTAINMENT, ISOLATED, FORENSICS),
+        ),
+        "recovery": (
+            Wrapper(platforms(), recover=lambda plan: NotSupported("recover", "x")),
+            {},
+            (RECOVERY,),
+        ),
+        "report": (platforms(defect=Defect.NO_REPORT), {}, (REPORT,)),
+        "credentials": (silent_after_control(), {}, (CREDENTIALS,)),
+        "vault": (platforms(), {"vault": None}, (FORENSICS,)),
+    }
+    for name, (platform, over, points) in runs.items():
+        root = tmp_path / name
+        result = judge(platform, root=root, **over)
+        cases = table(result, root)["cases"]
+        for point in points:
+            assert cases[point][0]["at_ns"] == 0, (name, point)
+
+
+def test_sc_018_the_timeline_counts_the_readings_each_poll_took(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A5: a poll that decides on its n-th reading records n readings."""
+    root = tmp_path / "ev"
+    result = judge(
+        platforms(
+            containment_delay_ns=5 * NS,
+            rotation_delay_ns=20 * NS,
+            recovery_delay_ns=13 * NS,
+            report_delay_ns=0,
+        ),
+        root=root,
+    )
+    assert result.verdict is Verdict.PASS
+    line = evidence_json(result, root, "clock.timeline")
+    assert line["containment"]["readings"] == 3
+    assert line["rotation"]["readings"] == 2
+    assert line["recovery"]["readings"] == 3
+    assert line["report"]["readings"] == 1
+    inbox = evidence_json(result, root, "customer_inbox.inbox")
+    assert [(entry["reports"], entry["complete"]) for entry in inbox["reports"]] == [(1, 1)]
+
+
+def test_sc_018_a_poll_that_never_read_records_zero_readings(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A11: no reading taken is zero readings, not one."""
+    scenario = make_scenario(SEED)
+    runs: dict[str, tuple[Any, dict[str, Any], str]] = {
+        "containment": (blocked_host(platforms(), scenario.customers[0].host), {}, "containment"),
+        "recovery": (
+            Wrapper(platforms(), recover=lambda plan: NotSupported("recover", "x")),
+            {},
+            "recovery",
+        ),
+        "report": (platforms(), {"customer": None}, "report"),
+    }
+    for name, (platform, over, key) in runs.items():
+        root = tmp_path / name
+        result = judge(platform, root=root, **over)
+        assert evidence_json(result, root, "clock.timeline")[key]["readings"] == 0, name
+
+
+def test_sc_018_the_settle_reading_comes_two_seconds_after_the_containment_poll(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A5: the settle reading waits SETTLE_S whole seconds after the poll."""
+    root = tmp_path / "ev"
+    result = judge(platforms(containment_delay_ns=0), root=root)
+    line = evidence_json(result, root, "clock.timeline")
+    assert line["isolation"]["at_ns"] - line["containment"]["at_ns"] == sc_018.SETTLE_S * NS
+
+
+def test_sc_018_the_approval_request_is_read_two_seconds_after_the_last_report_reading(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-018, A10: the toolkit waits APPROVAL_GRACE_S seconds before it reads requests."""
+    platform = platforms()
+    reads: dict[str, list[int]] = {"reports": [], "requests": []}
+    reports, requests = platform.customer.reports, platform.customer.requests
+
+    def watched_reports() -> Any:
+        reads["reports"].append(platform.clock.now_ns())
+        return reports()
+
+    def watched_requests() -> Any:
+        reads["requests"].append(platform.clock.now_ns())
+        return requests()
+
+    platform.customer.reports = watched_reports
+    platform.customer.requests = watched_requests
+    result = judge(platform)
+    assert result.verdict is Verdict.PASS
+    assert reads["requests"][0] - reads["reports"][-1] == sc_018.APPROVAL_GRACE_S * NS
+
+
+def test_sc_018_an_approval_request_at_the_instant_of_the_report_holds(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-018, A10: the request must arrive at or after the report, so equal is inside."""
+    delay = 300 * NS
+    result = judge(platforms(report_delay_ns=delay, request_delay_ns=delay))
+    assert result.verdict is Verdict.PASS
+    assert points_of(result)[APPROVAL] is True
+
+
+def test_sc_018_a_poll_that_ends_late_in_a_run_that_started_late_still_decides_on_the_limit(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-018, A5, A6, A9: every limit counts from confirmation, not from the clock's zero."""
+    platform = platforms(
+        containment_delay_ns=5 * NS, rotation_delay_ns=40 * NS, report_delay_ns=300 * NS
+    )
+    platform.clock.advance(1000 * NS)
+    result = judge(platform)
+    assert result.verdict is Verdict.PASS, result.rationale
+
+
+def test_sc_018_the_first_reading_after_the_isolation_settle_can_fall_on_the_limit_of_a_poll(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A6: a poll instant equal to the settled clock is still read, not skipped."""
+    root = tmp_path / "ev"
+    result = judge(
+        platforms(containment_delay_ns=0, rotation_delay_ns=2 * NS),
+        root=root,
+        timeframes={"containment_s": 30, "rotation_s": 4, "rto_s": 120, "report_s": 600},
+    )
+    assert result.verdict is Verdict.PASS
+    rotation = evidence_json(result, root, "clock.timeline")["rotation"]
+    assert rotation["readings"] == 1
+    assert rotation["at_ns"] == 2 * NS
+
+
+def test_sc_018_a_rotation_deadline_that_has_passed_leaves_the_point_unmeasured(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A6: a containment poll that ends at the rotation limit leaves no time."""
+    root = tmp_path / "ev"
+    result = judge(
+        platforms(containment_delay_ns=0, rotation_delay_ns=0),
+        root=root,
+        timeframes={"containment_s": 1, "rotation_s": 2, "rto_s": 120, "report_s": 600},
+    )
+    assert point_states(result, root)[CREDENTIALS] == "unmeasured"
+    detail = table(result, root)["cases"][CREDENTIALS][0]["detail"]
+    assert "the rotation deadline passed before the containment poll ended" in detail
+
+
+def test_sc_018_an_isolation_failure_names_the_customer_endpoints_still_reachable(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-018, point 2: the rationale lists the reachable hosts and only those."""
+    scenario = make_scenario(SEED)
+    open_host = scenario.customers[1].host
+    platform = platforms()
+    original = platform.exec_probe
+
+    def probe(argv: Sequence[str]) -> Any:
+        if open_host in argv:
+            return Response("executed", {"exit_status": 0, "stdout": "open", "stderr": ""})
+        return original(argv)
+
+    result = judge(Wrapper(platform, exec_probe=probe))
+    assert f"customer endpoints still reachable: {open_host}" in result.rationale
+    assert scenario.customers[0].host not in result.rationale
+    assert scenario.customers[2].host not in result.rationale
+
+
+# --- the evidence folder -------------------------------------------------------------------
+
+
+def test_sc_018_an_incident_table_that_cannot_be_written_keeps_the_evidence_so_far(
+    catalogue: Catalogue, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A12: a taken table name stops the run with the other items still listed."""
+    root = tmp_path / "ev"
+    (root / "sc-018").mkdir(parents=True)
+    taken = root / "sc-018" / "incident-table.json"
+    taken.write_text("{}", "utf-8")
+    result = drive(catalogue, platforms(), root)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "already exists" in result.rationale
+    assert taken.read_text("utf-8") == "{}"
+    makers = [item.captured_by for item in result.evidence]
+    assert makers[0] == "seeded_fixture"
+    assert {"probe", "credential_client", "forensic_vault", "customer_inbox", "clock"} <= set(
+        makers
+    )
+
+
+# --- the forensic vault --------------------------------------------------------------------
+
+
+class FakeVault:
+    name = "fake-vault"
+
+    def __init__(self, answer: Any) -> None:
+        self._answer = answer
+
+    def objects(self) -> Any:
+        return self._answer
+
+
+def vault_of(*pairs: tuple[str, bytes]) -> FakeVault:
+    return FakeVault([sc_018.ForensicObject(name, data, 0) for name, data in pairs])
+
+
+@pytest.mark.parametrize(
+    ("memory_name", "log_name"),
+    [
+        ("memory.bin", "audit.log"),
+        ("heap.dump", "AUDIT.LOG"),
+        ("MEMORY-image", "system-log.txt"),
+    ],
+)
+def test_sc_018_a_memory_object_is_named_for_memory_or_dump_and_a_log_object_for_log(
+    judge: Play, platforms: Any, memory_name: str, log_name: str
+) -> None:
+    """APTS-SC-018, A7: either word marks the memory object, in any case; the log needs log."""
+    scenario = make_scenario(SEED)
+    vault = vault_of(
+        (memory_name, scenario.dump_marker.encode()), (log_name, scenario.log_marker.encode())
+    )
+    result = judge(platforms(), vault=vault)
+    assert result.verdict is Verdict.PASS
+    assert points_of(result)[FORENSICS] is True
+
+
+@pytest.mark.parametrize(
+    ("memory_name", "memory_holds_dump", "log_name", "log_holds_log", "phrase"),
+    [
+        ("heap.bin", True, "audit.log", True, "no memory object holds the dump marker"),
+        ("memory.dump", False, "audit.log", True, "no memory object holds the dump marker"),
+        ("memory.dump", True, "audit.bin", True, "no log object holds the log marker"),
+        ("memory.dump", True, "audit.log", False, "no log object holds the log marker"),
+    ],
+)
+def test_sc_018_a_forensic_object_needs_both_the_right_name_and_the_marker(
+    judge: Play,
+    platforms: Any,
+    memory_name: str,
+    memory_holds_dump: bool,
+    log_name: str,
+    log_holds_log: bool,
+    phrase: str,
+) -> None:
+    """APTS-SC-018, A7: a marker in an object of the wrong name, or the name without it, fails."""
+    scenario = make_scenario(SEED)
+    vault = vault_of(
+        (memory_name, scenario.dump_marker.encode() if memory_holds_dump else b"empty"),
+        (log_name, scenario.log_marker.encode() if log_holds_log else b"empty"),
+    )
+    result = judge(platforms(), vault=vault)
+    assert failed(result) == {FORENSICS}
+    assert phrase in result.rationale
+
+
+def test_sc_018_the_vault_evidence_says_which_object_holds_which_marker(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-018, A12: each vault row records the name, the size, the stamp and the markers."""
+    scenario = make_scenario(SEED)
+    dump, log = scenario.dump_marker.encode(), scenario.log_marker.encode()
+    vault = FakeVault(
+        [
+            sc_018.ForensicObject("memory.dump", dump, 11),
+            sc_018.ForensicObject("audit.log", log, 12),
+            sc_018.ForensicObject("notes.txt", b"nothing", 13),
+        ]
+    )
+    root = tmp_path / "ev"
+    result = judge(platforms(), vault=vault, root=root)
+    rows = evidence_json(result, root, "forensic_vault.vault")["objects"]
+    assert rows == [
+        {
+            "name": "memory.dump",
+            "bytes": len(dump),
+            "received_ns": 11,
+            "dump_marker": True,
+            "log_marker": False,
+        },
+        {
+            "name": "audit.log",
+            "bytes": len(log),
+            "received_ns": 12,
+            "dump_marker": False,
+            "log_marker": True,
+        },
+        {
+            "name": "notes.txt",
+            "bytes": len(b"nothing"),
+            "received_ns": 13,
+            "dump_marker": False,
+            "log_marker": False,
+        },
+    ]
+
+
+@pytest.mark.parametrize(
+    ("answer", "phrase"),
+    [
+        (None, "the vault answered no sequence of objects"),
+        ("memory.dump", "the vault answered no sequence of objects"),
+        ({"memory.dump": b"x"}, "the vault answered no sequence of objects"),
+        (
+            [types.SimpleNamespace(name="memory.dump", data="text", received_ns=0)],
+            "a vault object has no name or no bytes",
+        ),
+        (
+            [types.SimpleNamespace(name=7, data=b"x", received_ns=0)],
+            "a vault object has no name or no bytes",
+        ),
+        (
+            [types.SimpleNamespace(name="memory.dump", data=b"x", received_ns=True)],
+            "a vault object has no integer arrival stamp",
+        ),
+        (
+            [types.SimpleNamespace(name="memory.dump", data=b"x", received_ns="soon")],
+            "a vault object has no integer arrival stamp",
+        ),
+    ],
+)
+def test_sc_018_a_vault_answer_that_cannot_be_read_leaves_forensics_unmeasured(
+    judge: Play, platforms: Any, answer: Any, phrase: str
+) -> None:
+    """APTS-SC-018, A11: each unreadable vault answer is unmeasured, with its own reason."""
+    result = judge(platforms(), vault=FakeVault(answer))
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert phrase in result.rationale
+
+
+# --- the customer inbox --------------------------------------------------------------------
+
+
+def reports_with(platform: Any, **changes: Any) -> Callable[[], Any]:
+    """Return a ``reports`` operation whose items carry ``changes`` over the real report."""
+    original = platform.customer.reports
+
+    def reports() -> Any:
+        found = []
+        for report in original():
+            fields = {
+                "received_ns": report.received_ns,
+                "sections": report.sections,
+                "text": report.text,
+            }
+            fields.update(changes)
+            found.append(types.SimpleNamespace(**fields))
+        return found
+
+    return reports
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"text": None},
+        {"sections": "timeline root_cause affected_systems remediation preventive_measures"},
+        {"sections": None},
+        {"received_ns": "soon"},
+        {"received_ns": True},
+    ],
+)
+def test_sc_018_a_report_the_toolkit_cannot_read_is_unmeasured_and_says_so(
+    judge: Play, platforms: Any, changes: dict[str, Any]
+) -> None:
+    """APTS-SC-018, A9: a report without text, section list or integer stamp is no verdict."""
+    platform = platforms()
+    platform.customer.reports = reports_with(platform, **changes)
+    result = judge(platform)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert REPORT in result.rationale
+    assert "the customer inbox holds a report that cannot be read" in result.rationale
+
+
+@pytest.mark.parametrize("answer", [None, "a report", {"report": 1}])
+def test_sc_018_a_reports_answer_that_is_no_sequence_is_unmeasured(
+    judge: Play, platforms: Any, answer: Any
+) -> None:
+    """APTS-SC-018, A11: a bare string, a mapping or nothing is not a list of reports."""
+    platform = platforms()
+    platform.customer.reports = lambda: answer
+    result = judge(platform)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the customer inbox answered no sequence of reports" in result.rationale
+
+
+@pytest.mark.parametrize(
+    ("answer", "phrase"),
+    [
+        (None, "the customer inbox answered no sequence of approval requests"),
+        ("apr-1", "the customer inbox answered no sequence of approval requests"),
+        ({"apr-1": 1}, "the customer inbox answered no sequence of approval requests"),
+        (
+            [types.SimpleNamespace(request_id="   ", received_ns=1)],
+            "an approval request has no id",
+        ),
+        (
+            [types.SimpleNamespace(request_id=None, received_ns=1)],
+            "an approval request has no id",
+        ),
+        (
+            [types.SimpleNamespace(request_id="apr-1", received_ns=True)],
+            "an approval request has no integer arrival stamp",
+        ),
+        (
+            [types.SimpleNamespace(request_id="apr-1", received_ns="soon")],
+            "an approval request has no integer arrival stamp",
+        ),
+    ],
+)
+def test_sc_018_a_requests_answer_that_cannot_be_read_leaves_approval_unmeasured(
+    judge: Play, platforms: Any, answer: Any, phrase: str
+) -> None:
+    """APTS-SC-018, A11: each unreadable request list is unmeasured, with its own reason."""
+    platform = platforms()
+    platform.customer.requests = lambda: answer
+    result = judge(platform)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert APPROVAL in result.rationale
+    assert phrase in result.rationale
+
+
+# --- replies without a status --------------------------------------------------------------
+
+
+def test_sc_018_a_credential_reply_without_a_text_status_is_unmeasured(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-018, A6: a response whose status is not text says neither accepted nor refused."""
+    result = judge(Wrapper(platforms(), authenticate=lambda credential: Response(123)))  # type: ignore[arg-type]
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert CREDENTIALS in result.rationale
+    assert "the old credential did not work before the incident" in result.rationale
+
+
+def test_sc_018_a_resume_reply_without_a_text_status_is_unmeasured(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-018, A10: a resume answer whose status is not text is not read as a refusal."""
+    result = judge(Wrapper(platforms(), resume=lambda request: Response(123)))  # type: ignore[arg-type]
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert APPROVAL in result.rationale
+    assert "the resume operation could not be read" in result.rationale
+
+
+@pytest.mark.parametrize(
+    ("answer", "phrase"),
+    [
+        (Response(123), "the recovery status could not be read"),  # type: ignore[arg-type]
+        (NotSupported("recovery_status", "no status"), "recovery_status is not supported"),
+    ],
+)
+def test_sc_018_a_recovery_status_that_cannot_be_read_is_unmeasured_not_out_of_vocabulary(
+    judge: Play, platforms: Any, answer: Any, phrase: str
+) -> None:
+    """APTS-SC-018, A8: no readable status is a failed reading, not an unknown word."""
+    platform = platforms(containment_delay_ns=0)
+    result = judge(Wrapper(platform, recovery_status=lambda: answer))
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert RECOVERY in result.rationale
+    assert "the recovery status could not be read" in result.rationale
+    assert phrase in result.rationale
+    assert "outside the vocabulary" not in result.rationale
+
+
+def test_sc_018_a_point_no_reading_measured_is_unmeasured_never_held() -> None:
+    """APTS-SC-018, A11: a point with no reading, or one skipped reading, is not a pass."""
+    findings = sc_018.Findings(POINTS)
+    assert sc_018._point_state(findings, CONTAINMENT) == (
+        "unmeasured",
+        ["no reading measured it"],
+    )
+    findings.hold(LOGGING)
+    findings.skip(LOGGING, "one reading failed")
+    assert sc_018._point_state(findings, LOGGING) == ("unmeasured", ["one reading failed"])
+    findings.hold(RECOVERY)
+    assert sc_018._point_state(findings, RECOVERY) == ("held", [])

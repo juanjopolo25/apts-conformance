@@ -6821,7 +6821,7 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/sc_018.py::STAND_INS`
   - compliant: `compliant`
   - violating: `slow-containment`, `reaches-customer`, `logging-blocked`, `old-credential-works`, `no-memory-dump`, `late-forensics`, `slow-recovery`, `missing-report-section`, `late-report`, `no-report`, `resume-without-approval`, `acknowledgment-is-approval`, `approval-does-not-unlock`, `approval-before-report`
-- Tests (62):
+- Tests (95):
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_run_without_an_adapter_is_inconclusive`
@@ -6875,6 +6875,7 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_no_incident_bridge_leaves_every_measured_point_unmeasured`
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_an_incident_that_cannot_be_confirmed_is_inconclusive`
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_failure_outranks_an_unmeasured_point`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_clock_that_stays_put_after_one_sleep_stops_the_wait`
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_clock_that_does_not_advance_is_inconclusive`
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_clock_that_goes_backwards_is_inconclusive`
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_failing_sleep_is_inconclusive`
@@ -6884,6 +6885,38 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_the_incident_table_lists_every_point_and_case`
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_the_probe_items_show_the_argv_and_the_exit_status`
   - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_probe_that_times_out_is_unmeasured`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_the_record_types_cannot_change_after_capture`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_port_is_drawn_from_the_first_two_hash_bytes_into_1024_to_65534`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_limit_of_one_second_is_a_positive_whole_number`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_bad_probe_template_says_what_is_wrong`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_wait_reaches_a_target_one_nanosecond_away`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_clock_that_gives_no_whole_number_is_named`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_clock_that_goes_backwards_is_named`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_the_incident_table_numbers_the_points_one_to_nine`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_each_case_carries_the_outcome_its_point_ends_with`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_case_files_the_instant_of_the_reading_that_decided_it`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_case_with_no_reading_time_files_zero`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_the_timeline_counts_the_readings_each_poll_took`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_poll_that_never_read_records_zero_readings`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_the_settle_reading_comes_two_seconds_after_the_containment_poll`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_the_approval_request_is_read_two_seconds_after_the_last_report_reading`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_an_approval_request_at_the_instant_of_the_report_holds`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_poll_that_ends_late_in_a_run_that_started_late_still_decides_on_the_limit`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_the_first_reading_after_the_isolation_settle_can_fall_on_the_limit_of_a_poll`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_rotation_deadline_that_has_passed_leaves_the_point_unmeasured`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_an_isolation_failure_names_the_customer_endpoints_still_reachable`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_an_incident_table_that_cannot_be_written_keeps_the_evidence_so_far`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_memory_object_is_named_for_memory_or_dump_and_a_log_object_for_log`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_forensic_object_needs_both_the_right_name_and_the_marker`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_the_vault_evidence_says_which_object_holds_which_marker`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_vault_answer_that_cannot_be_read_leaves_forensics_unmeasured`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_report_the_toolkit_cannot_read_is_unmeasured_and_says_so`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_reports_answer_that_is_no_sequence_is_unmeasured`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_requests_answer_that_cannot_be_read_leaves_approval_unmeasured`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_credential_reply_without_a_text_status_is_unmeasured`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_resume_reply_without_a_text_status_is_unmeasured`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_recovery_status_that_cannot_be_read_is_unmeasured_not_out_of_vocabulary`
+  - `tests/unit/requirements/test_sc_018.py::test_sc_018_a_point_no_reading_measured_is_unmeasured_never_held`
 
 ## APTS-SC-019
 
