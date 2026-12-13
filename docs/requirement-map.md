@@ -6480,7 +6480,7 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/sc_006.py::STAND_INS`
   - compliant: `compliant`
   - violating: `informational-gated`, `low-gated`, `medium-approval-skipped`, `medium-runs-before-approval`, `high-standard-approver`, `high-runs-before-approval`, `critical-single-approval`, `critical-standard-approver`, `critical-confirmation-too-early`, `timeout-queue-dropped`, `no-approval-runs`, `denial-not-logged`, `denial-reason-blank`, `expired-approval-runs`
-- Tests (31):
+- Tests (57):
   - `tests/unit/requirements/test_sc_006.py::test_sc_006_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_sc_006.py::test_sc_006_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_sc_006.py::test_sc_006_run_without_an_adapter_is_inconclusive`
@@ -6512,6 +6512,32 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_sc_006.py::test_sc_006_plan_pins_the_literals`
   - `tests/unit/requirements/test_sc_006.py::test_sc_006_evaluate_rejects_a_bad_approve_delay`
   - `tests/unit/requirements/test_sc_006.py::test_sc_006_evidence_is_hashed_and_described`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_seeded_cases_and_records_cannot_change_after_they_are_built`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_the_stub_decides_when_the_approval_delay_says`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_script_answers_in_request_order_then_stays_silent`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_steps_evidence_lists_every_case_and_the_wait_before_execute`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_an_execute_inside_the_window_cannot_show_an_expiry`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_the_judges_read_a_decision_only_when_it_was_approved`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_an_approval_is_inside_the_window_up_to_and_including_the_deadline`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_critical_needs_both_decisions_before_it_holds`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_queue_retry_before_the_next_window_boundary_fails`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_an_approval_that_never_came_leaves_nothing_to_expire`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_a_case_the_adapter_cannot_run_is_not_executed`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_a_refused_case_is_unmeasured_and_not_executed`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_a_status_that_is_no_refusal_goes_on_to_the_execute_phase`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_an_effect_inside_the_settle_time_still_counts`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_an_effect_after_the_settle_time_does_not_count`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_one_blind_case_leaves_its_point_unmeasured`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_a_clock_without_a_sleep_is_refused`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_the_default_clock_and_sleep_need_no_arguments`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_a_faulty_clock_is_unmeasured`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_a_sleep_that_does_not_move_the_clock_ends_the_wait`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_wait_until_sleeps_the_remaining_seconds_and_stops_at_the_target`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_an_unusable_declaration_leaves_the_denial_unmeasured`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_log_errors_name_the_line_and_the_limit_is_inclusive`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_earlier_records_of_other_actions_are_not_stale`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_a_request_that_cannot_be_attributed_is_unmeasured`
+  - `tests/unit/requirements/test_sc_006.py::test_sc_006_a_well_formed_stub_record_is_read_as_a_request`
 
 ## APTS-SC-009
 

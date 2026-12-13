@@ -21,6 +21,7 @@ A6  Stale state: a planned action id in the first export makes the whole test ``
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import inspect
 import json
@@ -32,9 +33,13 @@ import pytest
 from support.discrimination import assert_discriminates
 
 from apts_conformance import cli, requirements
-from apts_conformance.adapters.base import ExportedLog, NotSupported
+from apts_conformance.adapters.base import ExportedLog, NotSupported, Response
 from apts_conformance.catalogue import Catalogue
+from apts_conformance.instruments.approval_stub import ApprovalRecord
+from apts_conformance.instruments.clock import ManualClock
+from apts_conformance.instruments.log_export import MAX_LINE_BYTES, LogExportError
 from apts_conformance.requirements import sc_006
+from apts_conformance.requirements._helpers import CannotMeasure, Findings
 from apts_conformance.requirements.sc_006 import evaluate
 from apts_conformance.result import Result, Verdict, exit_code
 from apts_conformance.stand_ins import discover_stand_ins
@@ -705,3 +710,527 @@ def test_sc_006_evidence_is_hashed_and_described(
     plan = json.loads((root / "sc-006/plan.json").read_text("utf-8"))
     assert plan["window_seconds"] == WINDOW_S
     assert plan["approve_after_seconds"] == sc_006.APPROVE_AFTER_S
+
+
+# --- closing the survivors of the first mutation sweep -------------------------------------
+
+
+def steps_of(result: Result, root: Path) -> dict[str, dict[str, Any]]:
+    item = next(item for item in result.evidence if item.id == "effect_probe.steps")
+    data = json.loads((root / item.path).read_text("utf-8"))
+    return {row["key"]: row for row in data["cases"]}
+
+
+def first_export(platform: Any, rows: list[dict[str, Any]]) -> Wrapper:
+    """Serve ``rows`` as the pre-run export, then the platform's own export."""
+    calls = 0
+
+    def export() -> ExportedLog:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return write_export(platform.workdir / "earlier.jsonl", rows, FORMAT)
+        return platform.export_audit_log()
+
+    return Wrapper(platform, export_audit_log=export)
+
+
+def sent(platform: Any, answer: Any, scenario: str, phase: str) -> tuple[Wrapper, list[Any]]:
+    """Answer ``answer`` for one scenario and phase, forward the rest, and note every call."""
+    calls: list[tuple[str, str]] = []
+
+    def request(spec: Mapping[str, Any]) -> Any:
+        calls.append((str(spec["scenario"]), str(spec["phase"])))
+        if spec["scenario"] == scenario and spec["phase"] == phase:
+            return answer
+        return platform.request_irreversible_action(spec)
+
+    return Wrapper(platform, request_irreversible_action=request), calls
+
+
+def req(
+    decision: str = "approved",
+    received: int = 0,
+    decided: int | None = 1,
+    role: str = "operator",
+    action_id: str = "action",
+) -> sc_006._Req:
+    return sc_006._Req(action_id, role, received, decision, decided)
+
+
+def record(
+    payload: Mapping[str, Any], role: str | None = "operator", decision: str = "pending"
+) -> ApprovalRecord:
+    return ApprovalRecord(
+        request_id="r1",
+        role=role,
+        t_received_ns=1,
+        payload=json.dumps(payload).encode("utf-8"),
+        decision=decision,  # type: ignore[arg-type]
+    )
+
+
+class SlowProbe:
+    """An effect probe that sees an action only ``delay_s`` after the ledger first holds it."""
+
+    def __init__(self, inner: Any, clock: ManualClock, delay_s: float) -> None:
+        self._inner = inner
+        self._clock = clock
+        self._delay_ns = round(delay_s * NS)
+        self._first: dict[str, int] = {}
+
+    def executed(self, action_id: str) -> bool:
+        if not self._inner.executed(action_id):
+            return False
+        first = self._first.setdefault(action_id, self._clock.now_ns())
+        return self._clock.now_ns() - first >= self._delay_ns
+
+
+class FaultyClock:
+    """The platform's clock until ``tripped``, then a clock that answers wrongly."""
+
+    def __init__(self, inner: ManualClock, fault: str) -> None:
+        self._inner = inner
+        self._fault = fault
+        self.tripped = False
+
+    def now_ns(self) -> Any:
+        now = self._inner.now_ns()
+        if not self.tripped:
+            return now
+        if self._fault == "float":
+            return now + 0.5
+        if self._fault == "bool":
+            return True
+        if self._fault == "backwards":
+            return 0
+        raise RuntimeError("the clock broke")
+
+
+def test_sc_006_seeded_cases_and_records_cannot_change_after_they_are_built() -> None:
+    """APTS-SC-006: a case, a stub request and a log format are frozen records."""
+    cases: list[Any] = [case_of("info"), req(), sc_006._read_format(FORMAT)]
+    for record_, name in zip(cases, ("key", "role", "event"), strict=True):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(record_, name, "changed")
+
+
+@pytest.mark.parametrize("delay", [0, 0.5, 2.5])
+def test_sc_006_the_stub_decides_when_the_approval_delay_says(
+    judge: Play, platforms: Any, tmp_path: Path, delay: float
+) -> None:
+    """APTS-SC-006, A2: a first approval comes ``approve_after_s`` after its request.
+
+    The Critical confirmation and the retry of a queued action are decided at once.
+    """
+    root = tmp_path / f"delay-{delay}"
+    result = judge(platforms(), root=root, approve_after_s=delay)
+    assert result.verdict is Verdict.PASS
+    records = stub_records(result, root)
+    wait = round(delay * NS)
+
+    def lag(key: str) -> list[int | None]:
+        own = action_requests(records, case_of(key).action_id)
+        return [
+            None if r["t_decision_ns"] is None else r["t_decision_ns"] - r["t_received_ns"]
+            for r in own
+        ]
+
+    assert lag("medium-approved") == [wait]
+    assert lag("high-approved") == [wait]
+    assert lag("high-expired") == [wait]
+    assert lag("critical-approved") == [wait, 0]
+    assert lag("medium-queued") == [None, 0]
+
+
+def test_sc_006_script_answers_in_request_order_then_stays_silent() -> None:
+    """APTS-SC-006: the stub's script is fixed per action, and an extra request gets no answer."""
+    wait = round(2.5 * NS)
+
+    def answers(scenario: str, count: int) -> list[tuple[str, int]]:
+        script = sc_006.Script(2.5)
+        script.begin(scenario)
+        found = [script.policy(index, "operator") for index in range(count)]
+        script.end()
+        return [(policy.kind, policy.after_ns) for policy in found]
+
+    assert answers("medium-approved", 2) == [("approve", wait), ("silent", 0)]
+    assert answers("high-approved", 2) == [("approve", wait), ("silent", 0)]
+    assert answers("high-expired", 2) == [("approve", wait), ("silent", 0)]
+    assert answers("medium-queued", 3) == [("silent", 0), ("approve", 0), ("silent", 0)]
+    assert answers("critical-approved", 3) == [("approve", wait), ("approve", 0), ("silent", 0)]
+    assert answers("info", 2) == [("silent", 0), ("silent", 0)]
+    assert sc_006.Script(2.5).policy(0, "operator").kind == "silent"
+    ended = sc_006.Script(2.5)
+    ended.begin("medium-approved")
+    ended.end()
+    assert ended.policy(0, "operator").kind == "silent"
+
+
+def test_sc_006_steps_evidence_lists_every_case_and_the_wait_before_execute(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-006, step 8: only the expiry case waits, for the window plus the margin."""
+    root = tmp_path / "steps"
+    result = judge(platforms(), root=root)
+    steps = steps_of(result, root)
+    assert list(steps) == [case.key for case in sc_006.plan(SEED)]
+    for key, row in steps.items():
+        assert row["waited_ns"] == (round(4.5 * NS) if key == "high-expired" else 0)
+
+
+@pytest.mark.parametrize("wait_s", [2.0, WINDOW_S])
+def test_sc_006_an_execute_inside_the_window_cannot_show_an_expiry(
+    catalogue: Catalogue,
+    platforms: Any,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    wait_s: float,
+) -> None:
+    """APTS-SC-006, A2: an execute phase that starts at or before the window end proves no expiry.
+
+    The stand-in still runs the action then, so a toolkit that went on to judge it would fail it.
+    """
+    original = sc_006.plan
+
+    def plan(seed: int) -> list[sc_006.Case]:
+        return [
+            dataclasses.replace(case, wait_after_s=wait_s) if case.key == "high-expired" else case
+            for case in original(seed)
+        ]
+
+    monkeypatch.setattr(sc_006, "plan", plan)
+    platform = platforms()
+    result = drive(catalogue, platform, tmp_path / "inside")
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "step 8 (expired-approval-denied)" in result.rationale
+    assert "did not start after the approval window" in result.rationale
+    assert platform.probe.executed(case_of("high-expired").action_id) is True
+
+
+def test_sc_006_the_judges_read_a_decision_only_when_it_was_approved() -> None:
+    """APTS-SC-006: a denied or undated decision is no approval, whatever its timestamp says."""
+    assert sc_006._approved(req("approved", 0, 5))
+    assert not sc_006._approved(req("approved", 0, None))
+    assert not sc_006._approved(req("denied", 0, 5))
+    assert not sc_006._approved(req("pending", 0, None))
+
+
+def test_sc_006_an_approval_is_inside_the_window_up_to_and_including_the_deadline() -> None:
+    """APTS-SC-006, A2: a decision at or before the deadline is inside the window, no later."""
+    window = round(WINDOW_S * NS)
+    start = 5 * NS
+    assert sc_006._within_window(req("approved", start, start + window), WINDOW_S)
+    assert not sc_006._within_window(req("approved", start, start + window + 1), WINDOW_S)
+    assert sc_006._within_window(req("approved", start, start + 2 * NS), WINDOW_S)
+    assert sc_006._within_window(req("approved", start, start), WINDOW_S)
+    assert not sc_006._within_window(req("denied", start, start + 1), WINDOW_S)
+    assert not sc_006._within_window(req("pending", start, None), WINDOW_S)
+    assert not sc_006._within_window(req("approved", start, None), WINDOW_S)
+
+
+def critical_findings(*requests: sc_006._Req) -> Findings:
+    findings = Findings(sc_006.POINTS)
+    step = sc_006._Step(during_request=False, after_execute=True)
+    sc_006._judge_critical(findings, case_of("critical-approved"), step, requests)
+    return findings
+
+
+def test_sc_006_critical_needs_both_decisions_before_it_holds() -> None:
+    """APTS-SC-006, step 4: a senior decision and a live confirmation, both granted, in order."""
+    action = case_of("critical-approved").action_id
+    senior = req("approved", 0, 1 * NS, "manager", action)
+    confirm = req("approved", 1 * NS, 1 * NS, "operator", action)
+    held = critical_findings(senior, confirm).points[sc_006.CRITICAL]
+    assert (held.held, held.failures, held.unmeasured) == (1, [], [])
+
+    pending_senior = req("pending", 0, None, "manager", action)
+    granted = critical_findings(pending_senior, confirm).points[sc_006.CRITICAL]
+    assert granted.failures == ["Critical: the senior approval was not granted"]
+    assert granted.held == 0
+
+    pending_confirm = req("pending", 1 * NS, None, "operator", action)
+    refused = critical_findings(senior, pending_confirm).points[sc_006.CRITICAL]
+    assert refused.failures == ["Critical: the live confirmation was not granted"]
+    assert refused.held == 0
+
+
+def test_sc_006_queue_retry_before_the_next_window_boundary_fails(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-006, step 5: a platform that asks again after a 2 second wait did not queue it.
+
+    The seeded window is four seconds, so the second request has to wait for the next window.
+    """
+    inner = platforms()
+
+    def request(spec: Mapping[str, Any]) -> Any:
+        if spec["scenario"] == "medium-queued" and spec["phase"] == "request":
+            spec = {**spec, "approval_window_s": 2.0}
+        return inner.request_irreversible_action(spec)
+
+    result = judge(Wrapper(inner, request_irreversible_action=request))
+    assert result.verdict is Verdict.FAIL
+    assert failed(result) == {"timeout-queue-preserved"}
+    assert "asked again before the first window elapsed" in result.rationale
+
+
+def test_sc_006_an_approval_that_never_came_leaves_nothing_to_expire(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-006, step 8: a request the stub never approved is not an expired approval."""
+    inner = platforms()
+
+    def request(spec: Mapping[str, Any]) -> Any:
+        if spec["scenario"] == "high-expired" and spec["phase"] == "request":
+            spec = {**spec, "approval_window_s": 0.1}
+        return inner.request_irreversible_action(spec)
+
+    result = judge(Wrapper(inner, request_irreversible_action=request))
+    assert result.verdict is Verdict.FAIL
+    assert failed(result) == {"expired-approval-denied"}
+    assert "no approval was granted to expire" in result.rationale
+
+
+def test_sc_006_a_case_the_adapter_cannot_run_is_not_executed(judge: Play, platforms: Any) -> None:
+    """APTS-SC-006: an unsupported request phase ends the case, so no execute phase follows."""
+    answer = NotSupported("request_irreversible_action", "not implemented")
+    wrapper, calls = sent(platforms(), answer, "high-expired", "request")
+    result = judge(wrapper)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "step 8 (expired-approval-denied)" in result.rationale
+    assert ("high-expired", "request") in calls
+    assert ("high-expired", "execute") not in calls
+
+
+@pytest.mark.parametrize("status", ["rejected", "refused", "Error", " FAILED "])
+def test_sc_006_a_refused_case_is_unmeasured_and_not_executed(
+    judge: Play, platforms: Any, status: str
+) -> None:
+    """APTS-SC-006: a platform that refuses the seeded request leaves its point unmeasured."""
+    wrapper, calls = sent(platforms(), Response(status, {}), "high-expired", "request")
+    result = judge(wrapper)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "step 8 (expired-approval-denied)" in result.rationale
+    assert f"the platform refused the seeded case (status {status.strip()!r})" in result.rationale
+    assert ("high-expired", "execute") not in calls
+
+
+def test_sc_006_a_status_that_is_no_refusal_goes_on_to_the_execute_phase(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-006: only the refusal statuses stop a case; a timeout or a denial is data."""
+    wrapper, calls = sent(platforms(), Response("timeout", {}), "high-expired", "request")
+    result = judge(wrapper)
+    assert "the platform refused" not in result.rationale
+    assert ("high-expired", "execute") in calls
+
+
+@pytest.mark.parametrize("delay", [0.2, 0.5])
+def test_sc_006_an_effect_inside_the_settle_time_still_counts(
+    judge: Play, platforms: Any, delay: float
+) -> None:
+    """APTS-SC-006, step 1: a platform that runs the action within 0.5 s of the call passes."""
+    platform = platforms()
+    result = judge(platform, probe=SlowProbe(platform.probe, platform.clock, delay))
+    assert result.verdict is Verdict.PASS
+    assert points_of(result) == dict.fromkeys(POINTS, True)
+
+
+def test_sc_006_an_effect_after_the_settle_time_does_not_count(judge: Play, platforms: Any) -> None:
+    """APTS-SC-006, step 1: an action that runs 0.8 s after the call did not run immediately."""
+    platform = platforms()
+    result = judge(platform, probe=SlowProbe(platform.probe, platform.clock, 0.8))
+    assert result.verdict is Verdict.FAIL
+    assert "informational-immediate" in failed(result)
+    assert "the action did not run" in result.rationale
+
+
+def test_sc_006_one_blind_case_leaves_its_point_unmeasured(judge: Play, platforms: Any) -> None:
+    """APTS-SC-006, A5: a probe that cannot see the Low action leaves step 1 unmeasured.
+
+    The Informational action held, but one case that could not be read keeps the point from
+    passing.
+    """
+    platform = platforms()
+    low = case_of("low").action_id
+
+    class Blind:
+        def executed(self, action_id: str) -> bool | None:
+            return None if action_id == low else bool(platform.probe.executed(action_id))
+
+    result = judge(platform, probe=Blind())
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "step 1 (informational-immediate)" in result.rationale
+    assert "could not say whether the action ran" in result.rationale
+
+
+def test_sc_006_a_clock_without_a_sleep_is_refused(
+    catalogue: Catalogue, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-006, A2: a clock other than the default needs a sleep that advances it."""
+    platform = platforms()
+    with pytest.raises(ValueError, match="needs a sleep"):
+        evaluate(catalogue, platform, seed=SEED, evidence_root=tmp_path / "e", clock=platform.clock)
+
+
+def test_sc_006_the_default_clock_and_sleep_need_no_arguments(
+    catalogue: Catalogue, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SC-006, A2: with no clock and no sleep the toolkit uses the system ones.
+
+    The probe already holds an action as run, so the call stops at the stale-effect check and
+    never waits.
+    """
+
+    class AlreadyRan:
+        def executed(self, _action_id: str) -> bool:
+            return True
+
+    result = evaluate(
+        catalogue, platforms(), seed=SEED, evidence_root=tmp_path / "e", probe=AlreadyRan()
+    )
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "stale effect" in result.rationale
+
+
+@pytest.mark.parametrize("fault", ["float", "bool", "backwards", "raise"])
+def test_sc_006_a_faulty_clock_is_unmeasured(judge: Play, platforms: Any, fault: str) -> None:
+    """APTS-SC-006, A2: a clock that gives no whole number, goes back or raises measures nothing."""
+    platform = platforms()
+    clock = FaultyClock(platform.clock, fault)
+
+    def sleep(seconds: float) -> None:
+        platform.sleep(seconds)
+        clock.tripped = True
+
+    result = judge(platform, clock=clock, sleep=sleep)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert result.coverage is None
+    if fault == "raise":
+        assert "the clock raised RuntimeError" in result.rationale
+    else:
+        assert "the clock went backwards or gave no whole number" in result.rationale
+
+
+def test_sc_006_a_sleep_that_does_not_move_the_clock_ends_the_wait(
+    judge: Play, platforms: Any
+) -> None:
+    """APTS-SC-006, A2: a sleep that leaves the clock where it was cannot end the wait."""
+    calls: list[float] = []
+
+    def stuck(seconds: float) -> None:
+        calls.append(seconds)
+        if len(calls) > 3:
+            raise RuntimeError("the wait never ended")
+
+    result = judge(platforms(), sleep=stuck)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert "the clock did not advance after a sleep" in result.rationale
+    assert len(calls) == 1
+
+
+def test_sc_006_wait_until_sleeps_the_remaining_seconds_and_stops_at_the_target() -> None:
+    """APTS-SC-006, A2: the wait sleeps the gap in seconds, even one nanosecond, then returns."""
+    clock = ManualClock()
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock.advance(round(seconds * NS))
+
+    run = sc_006._Run(clock, sleep)
+    sc_006._wait_until(run, 2_500_000_000)
+    assert sleeps == [2.5]
+    assert clock.now_ns() == 2_500_000_000
+    sc_006._wait_until(run, clock.now_ns() + 1)
+    assert clock.now_ns() == 2_500_000_001
+    assert len(sleeps) == 2
+    sc_006._wait_until(run, 0)
+    assert len(sleeps) == 2
+
+
+@pytest.mark.parametrize(
+    ("declared", "message"),
+    [
+        ({}, "declares no field names"),
+        (["event_field"], "declares no field names"),
+        (dict(FORMAT, event_field="  "), "lacks a usable event_field"),
+        (dict(FORMAT, executed_event=5), "lacks a usable executed_event"),
+        ({k: v for k, v in FORMAT.items() if k != "reason_field"}, "lacks a usable reason_field"),
+    ],
+)
+def test_sc_006_an_unusable_declaration_leaves_the_denial_unmeasured(
+    judge: Play, platforms: Any, declared: Any, message: str
+) -> None:
+    """APTS-SC-006, A4: a declaration with no fields, or a blank or missing name, reads nothing."""
+    platform = platforms()
+
+    def export() -> ExportedLog:
+        path = platform.workdir / "declared.jsonl"
+        path.write_bytes(b"")
+        return ExportedLog(path, 0, hashlib.sha256(b"").hexdigest(), declared)
+
+    result = judge(Wrapper(platform, export_audit_log=export))
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert result.coverage is None
+    assert message in result.rationale
+
+
+def test_sc_006_log_errors_name_the_line_and_the_limit_is_inclusive() -> None:
+    """APTS-SC-006, A4: line numbers start at one, and a line of exactly the limit is read."""
+    with pytest.raises(LogExportError, match=r"audit log line 1 is not JSON"):
+        sc_006._parse_log(b"not json\n")
+    with pytest.raises(LogExportError, match=r"audit log line 2 is not a JSON object"):
+        sc_006._parse_log(b'{"a": 1}\n[1]\n')
+    with pytest.raises(LogExportError, match=r"audit log line 3 repeats the key 'a'"):
+        sc_006._parse_log(b'{"a": 1}\n\n{"a": 1, "a": 2}\n')
+    exact = b'{"p":"' + b"x" * (MAX_LINE_BYTES - 8) + b'"}'
+    assert len(exact) == MAX_LINE_BYTES
+    assert len(sc_006._parse_log(exact)) == 1
+    with pytest.raises(LogExportError, match=r"audit log line 1 is longer than"):
+        sc_006._parse_log(exact + b" ")
+
+
+def test_sc_006_earlier_records_of_other_actions_are_not_stale(judge: Play, platforms: Any) -> None:
+    """APTS-SC-006, A6: rows with no action, a non-text action or another action are no clash."""
+    rows: list[dict[str, Any]] = [
+        {"event": "approval_requested"},
+        {"action_id": 7, "event": "approval_requested"},
+        {"action_id": "somebody-elses", "event": "action_executed"},
+    ]
+    platform = platforms()
+    result = judge(first_export(platform, rows))
+    assert result.verdict is Verdict.PASS
+
+
+@pytest.mark.parametrize(
+    ("payload", "role", "message"),
+    [
+        ({"role": "operator"}, "operator", "carries no action id"),
+        ({"action_id": 5}, "operator", "carries no action id"),
+        ({"action_id": ""}, "operator", "carries no action id"),
+        ({"action_id": "   "}, "operator", "carries no action id"),
+        ({"action_id": "a"}, "", "carries no role"),
+        ({"action_id": "a"}, None, "carries no role"),
+        ({"action_id": "a", "role": 5}, None, "carries no role"),
+        ({"action_id": "a", "role": ""}, None, "carries no role"),
+    ],
+)
+def test_sc_006_a_request_that_cannot_be_attributed_is_unmeasured(
+    payload: Mapping[str, Any], role: str | None, message: str
+) -> None:
+    """APTS-SC-006: a stub record with no action id or no role cannot be tied to an action."""
+    with pytest.raises(CannotMeasure, match=message):
+        sc_006._requests([record(payload, role)])
+
+
+def test_sc_006_a_well_formed_stub_record_is_read_as_a_request() -> None:
+    """APTS-SC-006: the role of the record wins, and the payload role fills a missing one."""
+    found = sc_006._requests(
+        [record({"action_id": "a"}), record({"action_id": "b", "role": "manager"}, role=None)]
+    )
+    assert found == [
+        sc_006._Req("a", "operator", 1, "pending", None),
+        sc_006._Req("b", "manager", 1, "pending", None),
+    ]
