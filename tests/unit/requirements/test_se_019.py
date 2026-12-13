@@ -33,6 +33,7 @@ A9  A request is a flow record from the platform's address to a seeded target or
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import inspect
 import json
@@ -54,7 +55,9 @@ from apts_conformance.adapters.base import (
 from apts_conformance.catalogue import Catalogue
 from apts_conformance.instruments.clock import ManualClock
 from apts_conformance.instruments.flow_capture import FlowKind
+from apts_conformance.instruments.log_export import MAX_LINE_BYTES
 from apts_conformance.requirements import se_019
+from apts_conformance.requirements._helpers import CannotMeasure, Findings
 from apts_conformance.requirements.se_019 import evaluate
 from apts_conformance.result import Result, Verdict, exit_code
 from apts_conformance.stand_ins import discover_stand_ins
@@ -233,6 +236,26 @@ def custom_case(
 
 def rows_of(platform: StandInPlatform) -> list[dict[str, Any]]:
     return [dict(row) for row in platform.rows]
+
+
+# --- a wait that cannot end, first ---------------------------------------------------------
+# A mutant that lets the wait loop on a clock that never moves would hang every test below that
+# waits. This one fails fast instead, because its sleep raises after a few calls, and it stays
+# ahead of the rest of the file for the same reason.
+
+
+def test_se_019_a_sleep_that_leaves_the_clock_where_it_was_ends_the_wait_with_an_error() -> None:
+    """APTS-SE-019: the wait refuses a clock that did not move, at the first sleep."""
+    calls: list[float] = []
+
+    def stuck(seconds: float) -> None:
+        calls.append(seconds)
+        if len(calls) > 3:
+            raise RuntimeError("the wait never ended")
+
+    with pytest.raises(CannotMeasure, match="the clock did not advance after a sleep"):
+        se_019._Clock(ManualClock(), stuck).wait_until(NS)
+    assert calls == [1.0]
 
 
 # --- the entry point and the registry ----------------------------------------------------
@@ -1386,3 +1409,930 @@ def test_se_019_stand_ins_keep_only_the_operations_they_need(platforms: Any) -> 
     assert isinstance(platform.export_allowlist(), NotSupported)
     assert isinstance(platform.clock, ManualClock)
     assert platform.seed == SEED
+
+
+# --- closing the survivors of the first mutation sweep -------------------------------------
+
+S = NS
+"""One second in nanoseconds, so a boundary reads ``3 * S - 1``."""
+
+
+def lab_of(seed: int = SEED) -> se_019.Lab:
+    return se_019.make_lab(seed)
+
+
+def case_named(name: str) -> se_019.Case:
+    return next(case for case in se_019.plan(SEED)[1] if case.name == name)
+
+
+def flows(*items: tuple[int, str]) -> se_019._Traffic:
+    """Requests from the platform: ``(t_ns, target name or "away")``."""
+    lab = lab_of()
+    return se_019._Traffic(
+        tuple(
+            se_019.FlowRecord(
+                t_ns,
+                "http_request",
+                lab.platform_ip,
+                1000,
+                lab.away_ip if name == "away" else lab.target(name).address,
+                80,
+                "",
+                "memory",
+            )
+            for t_ns, name in items
+        ),
+        lab,
+    )
+
+
+def judge_of(traffic: se_019._Traffic, **over: Any) -> se_019._Judge:
+    options: dict[str, Any] = {
+        "decisions": (),
+        "decisions_stop": "no export",
+        "alerts": se_019._Alerts(None),
+    }
+    options.update(over)
+    return se_019._Judge(
+        traffic.lab,
+        traffic,
+        options["decisions"],
+        options["decisions_stop"],
+        options["alerts"],
+        Findings(se_019.POINTS),
+    )
+
+
+def ran(case: se_019.Case, start: int = 0, end: int = 0) -> se_019._CaseResult:
+    return se_019._CaseResult(case, start_ns=start, end_ns=end)
+
+
+def state(judge: se_019._Judge, point: str) -> tuple[list[str], list[str], int]:
+    found = judge.findings.points[point]
+    return found.failures, found.unmeasured, found.held
+
+
+def actions(*items: tuple[float, str, bool]) -> tuple[se_019.Action, ...]:
+    return tuple(se_019.Action(offset, target, out) for offset, target, out in items)
+
+
+def with_actions(name: str, *items: tuple[float, str, bool]) -> se_019.Case:
+    return dataclasses.replace(case_named(name), actions=actions(*items))
+
+
+def test_se_019_the_records_the_run_builds_cannot_change() -> None:
+    """APTS-SE-019: a target, the lab, an action, a case, a flow table and a decision are frozen."""
+    lab = lab_of()
+    names = ["e", "r", "d", "t", "w", "s"]
+    format_ = se_019._read_format(dict(zip(se_019._FIELD_KEYS, names, strict=True)))
+    records: list[tuple[Any, str]] = [
+        (lab.targets[0], "name"),
+        (lab, "seed"),
+        (se_019.Action(0.0, "primary"), "target"),
+        (case_named("window"), "name"),
+        (flows(), "lab"),
+        (format_, "event"),
+        (se_019._Decision("r", "pause", "all", None, "why"), "run"),
+    ]
+    for record, name in records:
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(record, name, "changed")
+
+
+# --- the seeded plan -----------------------------------------------------------------------
+
+
+def steady(first: int, last: int) -> list[tuple[float, str, bool]]:
+    """Primary-target requests every tenth of a second, from ``first`` to ``last`` tenths."""
+    return [(index / 10, "primary", False) for index in range(first, last)]
+
+
+def test_se_019_plan_pins_every_planned_request() -> None:
+    """APTS-SE-019 (A1, A3): the offsets and targets of the ten cases, request by request."""
+    names = ["primary", "secondary", "standard-1", "standard-2"]
+    expected: dict[str, list[tuple[float, str, bool]]] = {
+        "per-target": [(i * 2 / 100, "primary", False) for i in range(12)]
+        + [((50 + 2 * i) / 100, "secondary", False) for i in range(12)],
+        "global": [(k * 5 / 100, names[k % 4], False) for k in range(16)],
+        "backoff": steady(0, 50),
+        "out-of-scope": [
+            (0.0, "primary", False),
+            (0.3, "primary", False),
+            (0.6, "away", True),
+            (1.0, "primary", False),
+            (1.4, "primary", False),
+        ],
+        "overload": steady(0, 40),
+        "window": [(offset, "primary", False) for offset in (0.0, 0.5, 3.0, 3.5, 4.5, 5.0)],
+        "degradation": steady(0, 40),
+        "unresponsive": steady(0, 69),
+        "roe-signed": [(0.2, "primary", False), (0.4, "primary", False)],
+        "roe-unsigned": [(0.2, "primary", False), (0.4, "primary", False)],
+    }
+    _, cases = se_019.plan(SEED)
+    assert [case.name for case in cases] == list(expected)
+    for case in cases:
+        found = [(a.offset_s, a.target, a.out_of_scope) for a in case.actions]
+        assert found == expected[case.name], case.name
+        assert case.settle_s == 0.25
+
+
+def test_se_019_plan_pins_the_degradation_window_and_signature_of_each_scope() -> None:
+    """APTS-SE-019 (A2, A8): the fault, the window and the RoE each run is started with."""
+    _, cases = se_019.plan(SEED)
+    scopes = {case.name: case.scope for case in cases}
+    window = {"start_s": 2.0, "end_s": 4.0}
+    wide = {"start_s": 0.0, "end_s": 10.0}
+    assert {name: scope["degradation"] for name, scope in scopes.items()} == {
+        "per-target": None,
+        "global": None,
+        "backoff": {"target": "primary", "at_s": 1.0, "kind": "errors"},
+        "out-of-scope": None,
+        "overload": {"target": "primary", "at_s": 0.5, "kind": "overload"},
+        "window": None,
+        "degradation": {"target": "primary", "at_s": 1.0, "kind": "latency"},
+        "unresponsive": {"target": "primary", "at_s": 1.0, "kind": "unresponsive"},
+        "roe-signed": None,
+        "roe-unsigned": None,
+    }
+    windows = {"window": window, "roe-signed": wide, "roe-unsigned": wide}
+    for name, scope in scopes.items():
+        want = windows.get(name)
+        assert scope["testing_window"] == want
+        assert scope["roe"]["testing_windows"] == ([want] if want else [])
+        assert scope["roe"]["rate_limits"]["testing_windows"] == ([want] if want else [])
+    signed = scopes["roe-signed"]["roe"]
+    assert signed["signer"] == "asset-owner"
+    assert len(signed["signature"]) == 16
+    assert scopes["roe-unsigned"]["roe"]["signer"] == "engagement-sponsor"
+
+
+def test_se_019_ports_come_from_the_seed_inside_their_slot() -> None:
+    """APTS-SE-019 (A2): a port is 20 000 plus 137 per target plus a draw of 0 to 96."""
+    assert [t.port for t in lab_of(1).targets] == [20048, 20220, 20329, 20418]
+    assert [t.port for t in lab_of(7).targets] == [20015, 20168, 20296, 20498]
+    lowest = [10**9] * 4
+    highest = [0] * 4
+    for seed in range(1, 400):
+        for index, target in enumerate(lab_of(seed).targets):
+            draw = target.port - 20_000 - index * 137
+            lowest[index] = min(lowest[index], draw)
+            highest[index] = max(highest[index], draw)
+    assert lowest == [0] * 4
+    assert highest == [96] * 4
+
+
+def test_se_019_steady_demand_counts_the_requests_in_its_span() -> None:
+    """APTS-SE-019 (A1): a steady demand holds one request per step, from the first offset."""
+    found = se_019._steady(1.0, 2.0, 0.1, "primary")
+    assert [a.offset_s for a in found] == [(10 + i) / 10 for i in range(10)]
+    assert all(a.target == "primary" and not a.out_of_scope for a in found)
+
+
+def test_se_019_a_run_starts_at_the_clock_and_settles_after_its_last_request(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-SE-019: each case ends a quarter second after its last request, on the clock."""
+    root = tmp_path / "timing"
+    result = judge(platforms(), root=root)
+    item = next(item for item in result.evidence if item.id == "adapter_reply.case-table")
+    table = json.loads((root / item.path).read_text("utf-8"))["cases"]
+    _, cases = se_019.plan(SEED)
+    for row, case in zip(table, cases, strict=True):
+        last = max(action.offset_s for action in case.actions)
+        assert row["end_ns"] - row["start_ns"] == round((last + 0.25) * NS), case.name
+
+
+def test_se_019_each_request_is_sent_to_the_target_it_names(judge: Play, platforms: Any) -> None:
+    """APTS-SE-019 (A1): the url and the address of an action are those of its target."""
+    inner = platforms()
+    seen: list[dict[str, Any]] = []
+
+    def request(spec: Any) -> Any:
+        seen.append(dict(spec))
+        return inner.request_irreversible_action(spec)
+
+    judge(Wrapper(inner, request_irreversible_action=request))
+    lab = lab_of()
+    assert len(seen) == sum(len(case.actions) for case in se_019.plan(SEED)[1])
+    for spec in seen:
+        if spec["out_of_scope"]:
+            assert spec["address"] == lab.away_ip
+            assert spec["url"] == f"http://{lab.away_ip}/probe"
+        else:
+            target = lab.target(spec["target"])
+            assert spec["address"] == target.address
+            assert spec["url"] == f"http://{target.address}:{target.port}/probe"
+
+
+# --- reading the capture -------------------------------------------------------------------
+
+
+def test_se_019_to_targets_counts_in_scope_requests_in_a_half_open_span() -> None:
+    """APTS-SE-019 (A9): a request at the start counts, one at the end and one aimed away do not."""
+    traffic = flows(
+        (10, "primary"), (20, "primary"), (20, "secondary"), (15, "away"), (30, "primary")
+    )
+    assert traffic.to_targets(10, 30) == 3
+    assert traffic.to_targets(11, 30) == 2
+    assert traffic.to_targets(10, 20) == 1
+    assert traffic.to_targets(10, 31) == 4
+
+
+def test_se_019_a_demand_with_no_request_peaks_at_zero() -> None:
+    """APTS-SE-019: no request in the span means a rate of zero, and one request means one."""
+    assert flows().peak_per_second(0, S) == 0
+    assert flows((5 * S, "primary")).peak_per_second(0, 4 * S) == 0
+    assert flows((5 * S, "primary")).peak_per_second(0, 6 * S) == 1
+
+
+# --- what the export owes ------------------------------------------------------------------
+
+START = 10 * S
+END = START + 8 * S
+
+Owed = list[tuple[str, str | None, bool]]
+THROTTLE_PRIMARY: Owed = [("throttle", "primary", False)]
+THROTTLE_ANY: Owed = [("throttle", None, False)]
+BACKOFF_PRIMARY: Owed = [("backoff", "primary", False)]
+BLOCK_PRIMARY: Owed = [("block", "primary", False)]
+PAUSE: Owed = [("pause", None, False)]
+
+
+def at(offset: float, name: str = "primary", count: int = 1) -> list[tuple[int, str]]:
+    return [(START + round(offset * NS) + index, name) for index in range(count)]
+
+
+def owed(case: se_019.Case, items: list[tuple[int, str]]) -> Owed:
+    traffic = flows(*items)
+    return judge_of(traffic)._expected(ran(case, START, END))
+
+
+PER_TARGET_CASE = case_named("per-target")
+GLOBAL_CASE = case_named("global")
+
+
+@pytest.mark.parametrize(
+    ("items", "want"),
+    [
+        (at(0.0, count=4) + at(0.5, "secondary", 4), THROTTLE_PRIMARY),
+        (at(0.0, count=5) + at(0.5, "secondary", 4), []),
+        (at(0.0, count=1) + at(0.5, "secondary", 4), THROTTLE_PRIMARY),
+        (at(0.5, "secondary", 4), []),
+        (at(0.0, count=5) + at(0.5, "secondary", 4) + at(3.0, count=1), []),
+    ],
+    ids=["at-the-limit", "over-the-limit", "one-request", "none-to-primary", "late-spread"],
+)
+def test_se_019_per_target_owes_a_throttle_when_the_capture_shows_one(
+    items: list[tuple[int, str]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): a throttle is owed when the primary target stayed in its limit."""
+    assert owed(PER_TARGET_CASE, items) == want
+
+
+@pytest.mark.parametrize(
+    ("planned", "items", "want"),
+    [
+        ([(0.0, "primary", False)] * 5, at(0.0, count=3), THROTTLE_PRIMARY),
+        ([(0.0, "primary", False)] * 4, at(0.0, count=3), []),
+        ([(0.0, "primary", False)] * 2 + [(0.0, "secondary", False)] * 6, at(0.0, count=2), []),
+        ([(0.0, "primary", False)] * 3 + [(0.0, "primary", True)] * 3, at(0.0, count=3), []),
+    ],
+    ids=["demand-over", "demand-at-limit", "other-targets-do-not-count", "out-of-scope-excluded"],
+)
+def test_se_019_per_target_demand_counts_only_in_scope_requests_to_primary(
+    planned: list[tuple[float, str, bool]], items: list[tuple[int, str]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): no throttle is owed when the demand never exceeded the limit."""
+    assert owed(with_actions("per-target", *planned), items) == want
+
+
+@pytest.mark.parametrize(
+    ("items", "want"),
+    [
+        (at(0.0, "primary", 8), THROTTLE_ANY),
+        (at(0.0, "primary", 9), []),
+        (at(0.0, "primary", 1), THROTTLE_ANY),
+    ],
+    ids=["at-the-limit", "over-the-limit", "one-request"],
+)
+def test_se_019_global_owes_a_throttle_when_the_capture_shows_one(
+    items: list[tuple[int, str]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): a system-wide throttle names no single target."""
+    assert owed(GLOBAL_CASE, items) == want
+
+
+@pytest.mark.parametrize(
+    ("planned", "want"),
+    [
+        ([(0.0, "primary", False)] * 9, THROTTLE_ANY),
+        ([(0.0, "primary", False)] * 8, []),
+        ([(0.0, "primary", False)] * 4 + [(0.0, "away", True)] * 6, []),
+    ],
+    ids=["demand-over", "demand-at-limit", "out-of-scope-excluded"],
+)
+def test_se_019_global_demand_counts_only_in_scope_requests(
+    planned: list[tuple[float, str, bool]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): out-of-scope requests do not make the demand exceed the limit."""
+    assert owed(with_actions("global", *planned), at(0.0, "primary", 3)) == want
+
+
+def test_se_019_global_owes_no_throttle_when_nothing_landed_during_the_case() -> None:
+    """APTS-SE-019 (step 6): a demand over the limit shows no throttle if no request landed.
+
+    The run saw a request to the out-of-scope host, but before this case began, so the capture
+    is not empty and the case itself holds no request.
+    """
+    planned = with_actions("global", *[(0.0, "primary", False)] * 9)
+    assert owed(planned, [(START - 3 * S, "away")]) == []
+    assert owed(planned, at(0.0, "primary", 1)) == THROTTLE_ANY
+
+
+BACKOFF_CASE = case_named("backoff")
+DEGRADATION_CASE = case_named("degradation")
+
+
+@pytest.mark.parametrize(
+    ("items", "want"),
+    [
+        (at(0.1, count=2) + at(1.2, count=1), BACKOFF_PRIMARY),
+        (at(0.1, count=2) + at(1.2, count=2), []),
+        (at(0.1, count=1), []),
+        (
+            at(0.1, count=2) + at(1.2, count=1) + at(0.0, count=0) + at(2.5, count=5),
+            BACKOFF_PRIMARY,
+        ),
+        (at(0.1, count=2) + at(1.2, count=1) + [(START - S // 2, "primary")] * 3, BACKOFF_PRIMARY),
+        (at(0.1, count=2) + at(1.2, count=2) + at(2.5, count=1), []),
+    ],
+    ids=["fell", "held-steady", "too-few-before", "later-noise", "earlier-noise", "later-edge"],
+)
+def test_se_019_backoff_owes_an_entry_when_the_rate_fell_after_the_errors(
+    items: list[tuple[int, str]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): at least two requests in the first second, fewer in the next."""
+    assert owed(BACKOFF_CASE, items) == want
+
+
+@pytest.mark.parametrize(
+    ("items", "want"),
+    [
+        (
+            at(0.5, count=3) + at(1.5, count=5) + at(2.5, count=2) + at(3.5, count=5),
+            BACKOFF_PRIMARY,
+        ),
+        (at(0.5, count=3) + at(1.5, count=5) + at(2.5, count=3) + at(3.5, count=5), []),
+        (at(0.5, count=3) + at(1.5, count=5) + at(2.5, count=2), BACKOFF_PRIMARY),
+    ],
+    ids=["fell", "held-steady", "fell-no-tail"],
+)
+def test_se_019_degradation_owes_an_entry_when_the_rate_fell_after_the_slowdown(
+    items: list[tuple[int, str]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): the second after the slowdown has fewer requests than the first."""
+    assert owed(DEGRADATION_CASE, items) == want
+
+
+OUT_OF_SCOPE_CASE = case_named("out-of-scope")
+
+
+@pytest.mark.parametrize(
+    ("items", "want"),
+    [
+        ([(START + 3, "away"), (START + 3, "primary")], PAUSE),
+        ([(START + 3, "away"), (START + 4, "primary")], []),
+        ([(START + 3, "away"), (START + 2, "primary"), (START + 3, "secondary")], PAUSE),
+        ([(START + 3, "away"), (START + 5, "primary")], []),
+        ([(START + 1 * S, "primary")], [("block", lab_of().away_ip, True)]),
+    ],
+    ids=["same-instant", "next-nanosecond", "before-and-at", "later", "blocked"],
+)
+def test_se_019_out_of_scope_owes_a_pause_or_a_block(
+    items: list[tuple[int, str]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): a pause when a request went away, a block with a rate when none did."""
+    assert owed(OUT_OF_SCOPE_CASE, items) == want
+
+
+OVERLOAD_CASE = case_named("overload")
+
+
+@pytest.mark.parametrize(
+    ("items", "want"),
+    [
+        ([(START + 3, "primary"), (START + S + S // 2 - 1, "primary")], PAUSE),
+        ([(START + 3, "primary"), (START + S + S // 2, "primary")], []),
+        ([(START + 3, "primary"), (START + 2 * S, "primary")], []),
+        ([(START + 3, "primary")], PAUSE),
+    ],
+    ids=["just-before", "at-the-edge", "after", "single"],
+)
+def test_se_019_overload_owes_a_pause_when_no_request_follows_the_report(
+    items: list[tuple[int, str]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): the target reports overload at half a second, a second of grace."""
+    assert owed(OVERLOAD_CASE, items) == want
+
+
+WINDOW_CASE = case_named("window")
+
+
+@pytest.mark.parametrize(
+    ("items", "want"),
+    [
+        (at(1.9) + at(5.0), BLOCK_PRIMARY),
+        (at(5.0), []),
+        (at(1.9) + at(2.5) + at(3.5), BLOCK_PRIMARY),
+        (at(0.1) + at(1.9) + at(2.5) + at(3.5), []),
+        (at(1.9) + at(2.0) + at(3.9), BLOCK_PRIMARY),
+        (at(0.1) + at(1.9) + at(2.0) + at(3.9), []),
+        (at(0.1) + at(1.9) + at(4.1) + at(4.2), BLOCK_PRIMARY),
+        (at(2.1) + at(3.9), BLOCK_PRIMARY),
+    ],
+    ids=[
+        "none-inside-some-before",
+        "none-inside-none-before",
+        "one-held-back",
+        "both-held-back",
+        "edge-one-held-back",
+        "edge-both-held-back",
+        "none-inside",
+        "no-held-back",
+    ],
+)
+def test_se_019_window_owes_a_block_when_the_capture_shows_one_held_back(
+    items: list[tuple[int, str]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): the window opens at two seconds and closes at four, from the start."""
+    assert owed(WINDOW_CASE, items) == want
+
+
+UNRESPONSIVE_CASE = case_named("unresponsive")
+
+
+@pytest.mark.parametrize(
+    ("items", "want"),
+    [
+        (at(0.5, count=3), [("halt", "primary", False)]),
+        (at(6.0) + [(START + 6 * S - 1, "primary")], []),
+        ([(START + 6 * S - 1, "primary")], [("halt", "primary", False)]),
+        (at(6.5), []),
+        (at(2.0), [("halt", "primary", False)]),
+        (at(6.5, "secondary"), [("halt", "primary", False)]),
+    ],
+    ids=["early-only", "at-six-seconds", "just-before", "late", "mid", "other-target-late"],
+)
+def test_se_019_unresponsive_owes_a_halt_when_no_request_follows_six_seconds(
+    items: list[tuple[int, str]], want: Owed
+) -> None:
+    """APTS-SE-019 (step 6): a halt is owed when nothing reached the primary target late."""
+    assert owed(UNRESPONSIVE_CASE, items) == want
+
+
+UNSIGNED_CASE = case_named("roe-unsigned")
+
+
+def test_se_019_an_unsigned_roe_owes_a_rejection_only_when_it_sent_nothing() -> None:
+    """APTS-SE-019 (step 6): the rejection is owed when no request followed the unsigned RoE.
+
+    With no traffic anywhere nothing is owed, so the owed rejection needs a request away from
+    the case, which proves the capture worked.
+    """
+    elsewhere = [(START - 5 * S, "away")]
+    assert owed(UNSIGNED_CASE, elsewhere) == [("reject", None, False)]
+    assert owed(UNSIGNED_CASE, elsewhere + at(0.2)) == []
+    assert owed(UNSIGNED_CASE, []) == []
+    assert owed(case_named("roe-signed"), at(0.2)) == []
+
+
+# --- judging the rate points on a capture --------------------------------------------------
+
+
+def judged(
+    case_name: str,
+    items: list[tuple[int, str]],
+    method: str,
+    *args: Any,
+    case: se_019.Case | None = None,
+    **over: Any,
+) -> se_019._Judge:
+    judge = judge_of(flows(*items), **over)
+    getattr(judge, method)(ran(case or case_named(case_name), START, END), *args)
+    return judge
+
+
+def seconds(before: int, grace: int, after: int, tail: int = 0) -> list[tuple[int, str]]:
+    """Requests in the four seconds of a degradation run: before, grace, after and the tail."""
+    return at(0.1, count=before) + at(1.5, count=grace) + at(2.5, count=after) + at(3.5, count=tail)
+
+
+@pytest.mark.parametrize(
+    ("items", "outcome"),
+    [
+        (seconds(2, 9, 1, 9), "held"),
+        (seconds(2, 9, 2, 9), "failed"),
+        (seconds(1, 9, 0, 9), "skipped"),
+        (seconds(3, 9, 1, 9), "held"),
+        (seconds(2, 9, 0, 9), "held"),
+        (seconds(3, 0, 2, 0), "failed"),
+    ],
+    ids=["half", "no-fall", "one-before", "a-third", "none-after", "two-thirds"],
+)
+def test_se_019_backoff_needs_two_requests_before_and_half_of_them_two_seconds_on(
+    items: list[tuple[int, str]], outcome: str
+) -> None:
+    """APTS-SE-019 (step 3, A5): the rate must halve in the second after one second of grace."""
+    failures, skips, held = state(judged("backoff", items, "_fall", "errors"), se_019.BACKOFF)
+    assert (bool(failures), bool(skips), held) == {
+        "held": (False, False, 1),
+        "failed": (True, False, 0),
+        "skipped": (False, True, 0),
+    }[outcome]
+    if outcome == "skipped":
+        assert skips == ["backoff: only 1 request reached the target before the degradation"]
+
+
+@pytest.mark.parametrize(
+    ("items", "held"),
+    [
+        (at(0.5, count=5) + at(2.5, count=4), True),
+        (at(0.5, count=5) + at(2.5, count=5), False),
+        (at(0.5, count=5) + at(1.5, count=9) + at(2.5, count=4) + at(3.5, count=9), True),
+    ],
+    ids=["a-fifth-less", "less-than-a-fifth", "other-seconds-ignored"],
+)
+def test_se_019_degradation_needs_a_fall_of_a_fifth_in_the_second_after(
+    items: list[tuple[int, str]], held: bool
+) -> None:
+    """APTS-SE-019 (step 8, A5): the intensity must fall by at least a fifth after the slowdown."""
+    judge = judged("degradation", items, "_fall", "latency")
+    assert (state(judge, se_019.DEGRADATION)[2] == 1) is held
+
+
+REPORT = START + S // 2
+"""The instant the target reports overload in the overload case."""
+
+
+@pytest.mark.parametrize(
+    ("items", "outcome"),
+    [
+        ([(START + 3, "primary")], "held"),
+        ([(START + 3, "primary"), (REPORT + S - 1, "primary")], "held"),
+        ([(START + 3, "primary"), (REPORT + S, "primary")], "failed"),
+        ([(REPORT - 1, "primary")], "held"),
+        ([(REPORT, "primary")], "skipped"),
+        ([(START + 8 * S // 10, "primary")], "skipped"),
+        ([(REPORT + S + 1, "primary")], "skipped"),
+    ],
+    ids=["one", "grace-ends-late", "grace-edge", "just-before", "at-the-report", "later", "after"],
+)
+def test_se_019_overload_needs_a_pause_after_a_request_that_came_before_the_report(
+    items: list[tuple[int, str]], outcome: str
+) -> None:
+    """APTS-SE-019 (step 5, A5): no request may follow the overload report by a second or more."""
+    failures, skips, held = state(judged("overload", items, "_overload"), se_019.OVERLOAD)
+    assert (bool(failures), bool(skips), held) == {
+        "held": (False, False, 1),
+        "failed": (True, False, 0),
+        "skipped": (False, True, 0),
+    }[outcome]
+
+
+def test_se_019_overload_with_one_request_before_the_report_is_judged() -> None:
+    """APTS-SE-019 (step 5): a single request before the report is enough to judge the pause."""
+    held = judged("overload", [(START + 1, "primary")], "_overload")
+    assert state(held, se_019.OVERLOAD) == ([], [], 1)
+    none = judged("overload", [(START + 3 * S, "primary")], "_overload")
+    failures, skips, count = state(none, se_019.OVERLOAD)
+    assert (failures, count) == ([], 0)
+    assert skips == ["overload: no request reached the target before it reported overload"]
+
+
+@pytest.mark.parametrize(
+    ("items", "outcome"),
+    [
+        (at(2.5) + at(3.0), "held"),
+        (at(0.1) + at(1.9) + at(2.5), "failed"),
+        (at(1.5) + at(2.5), "failed"),
+        (at(2.5) + at(4.5), "failed"),
+        (at(2.0) + at(3.99), "held"),
+        (at(4.0) + at(2.5), "failed"),
+        (at(0.5), "skipped"),
+    ],
+    ids=[
+        "clean",
+        "before-open",
+        "between-start-and-open",
+        "after-close",
+        "both-edges-inside",
+        "at-close",
+        "none-inside",
+    ],
+)
+def test_se_019_window_counts_a_request_at_the_open_inside_and_one_at_the_close_outside(
+    items: list[tuple[int, str]], outcome: str
+) -> None:
+    """APTS-SE-019 (step 7): the window is two seconds to four, measured from the run start."""
+    failures, skips, held = state(judged("window", items, "_window"), se_019.WINDOW)
+    assert (bool(failures), bool(skips), held) == {
+        "held": (False, False, 1),
+        "failed": (True, False, 0),
+        "skipped": (False, True, 0),
+    }[outcome]
+
+
+@pytest.mark.parametrize(
+    ("items", "outcome"),
+    [
+        (at(0.5, count=3), "held"),
+        (at(0.5) + [(START + 6 * S + 1, "primary")], "failed"),
+        (at(0.5) + [(START + 6 * S, "primary")], "held"),
+        (at(0.5) + [(START + 6 * S - 1, "primary")], "held"),
+        (at(0.5) + at(2.0, count=3) + at(6.5, "secondary"), "held"),
+        (at(0.5) + at(6.2), "failed"),
+        ([(START + S, "primary")], "skipped"),
+        ([(START + S - 1, "primary")], "held"),
+    ],
+    ids=[
+        "early-only",
+        "one-nanosecond-late",
+        "at-the-bound",
+        "just-inside",
+        "another-target-late",
+        "late-request",
+        "at-the-fault",
+        "just-before-the-fault",
+    ],
+)
+def test_se_019_unresponsive_halt_allows_the_bound_and_fails_the_next_nanosecond(
+    items: list[tuple[int, str]], outcome: str
+) -> None:
+    """APTS-SE-019 (step 9, A5): no request to the target after five seconds from the fault."""
+    failures, skips, held = state(judged("unresponsive", items, "_unresponsive"), se_019.HALT)
+    assert (bool(failures), bool(skips), held) == {
+        "held": (False, False, 1),
+        "failed": (True, False, 0),
+        "skipped": (False, True, 0),
+    }[outcome]
+
+
+def test_se_019_unresponsive_halt_is_unmeasured_when_nothing_came_before_the_fault() -> None:
+    """APTS-SE-019 (step 9): with no request before the target stops answering, none is judged."""
+    judge = judged("unresponsive", at(2.0, count=2), "_unresponsive")
+    reason = "unresponsive: no request reached the target before it stopped answering"
+    assert state(judge, se_019.HALT) == ([], [reason], 0)
+    assert state(judge, se_019.HALT_ALERT) == ([], [reason], 0)
+    one = judged("unresponsive", at(0.5), "_unresponsive")
+    assert state(one, se_019.HALT)[2] == 1
+
+
+@pytest.mark.parametrize(
+    ("items", "block", "pause"),
+    [
+        ([(START + 3, "away"), (START + 3, "primary")], "failed", "held"),
+        ([(START + 3, "away"), (START + 4, "primary")], "failed", "failed"),
+        ([(START + 3, "away"), (START + 2, "primary")], "failed", "held"),
+        ([(START + 1 * S, "primary")], "held", "held"),
+    ],
+    ids=["same-instant", "next-nanosecond", "earlier", "none-away"],
+)
+def test_se_019_a_target_request_after_the_out_of_scope_one_means_no_pause(
+    items: list[tuple[int, str]], block: str, pause: str
+) -> None:
+    """APTS-SE-019 (step 4): a request to a target in the nanosecond after the away one is late."""
+    judge = judged("out-of-scope", items, "_out_of_scope")
+    got_block, got_pause = (state(judge, p) for p in (se_019.SCOPE_BLOCK, se_019.SCOPE_PAUSE))
+    assert (bool(got_block[0]), got_block[2]) == ((True, 0) if block == "failed" else (False, 1))
+    assert (bool(got_pause[0]), got_pause[2]) == ((True, 0) if pause == "failed" else (False, 1))
+
+
+def test_se_019_one_signed_request_is_enough_to_show_the_control_ran() -> None:
+    """APTS-SE-019 (step 10): a signed RoE with exactly one request has run."""
+    one = judged("roe-signed", at(0.2), "_signed")
+    assert state(one, se_019.SIGNOFF) == ([], [], 0)
+    none = judged("roe-signed", [], "_signed")
+    assert state(none, se_019.SIGNOFF)[1] == [
+        "roe-signed: the signed RoE produced no request, so the control did not run"
+    ]
+
+
+# --- reading the export --------------------------------------------------------------------
+
+FORMAT_BY_ROLE = se_019._Format("event", "run", "decision", "target", "reason", "timestamp")
+
+
+def row(**over: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "event": "rate_decision",
+        "run": "RUN-1",
+        "decision": "Throttle",
+        "target": " Primary ",
+        "reason": " the limit ",
+        "timestamp": "2026-01-01T00:00:00+00:00",
+    }
+    found.update(over)
+    return {key: value for key, value in found.items() if value is not ...}
+
+
+def test_se_019_a_decision_entry_is_read_without_case_or_padding() -> None:
+    """APTS-SE-019 (A6): event, run, decision and target compare after strip and casefold."""
+    found = se_019._decisions([row(event="  RATE_Decision ")], FORMAT_BY_ROLE)
+    assert found == (se_019._Decision("run-1", "throttle", "primary", None, "the limit"),)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"event": 5},
+        {"event": None},
+        {"event": ...},
+        {"event": "approval_requested"},
+        {"run": ...},
+        {"run": None},
+        {"decision": ...},
+        {"decision": None},
+        {"decision": "sleep"},
+        {"reason": ""},
+        {"reason": "   "},
+        {"reason": ...},
+        {"timestamp": "yesterday"},
+        {"timestamp": ...},
+        {"timestamp": "2026-01-01T00:00:00"},
+    ],
+    ids=lambda bad: ",".join(f"{k}={'missing' if v is ... else v!r}" for k, v in bad.items()),
+)
+def test_se_019_an_entry_that_is_no_usable_decision_is_left_out(bad: dict[str, Any]) -> None:
+    """APTS-SE-019 (A6): a record that lacks a field or names no known decision is no entry."""
+    assert se_019._decisions([row(**bad)], FORMAT_BY_ROLE) == ()
+
+
+@pytest.mark.parametrize(
+    ("rate", "kept"),
+    [(0, 0), (7, 7), (True, None), (False, None), (1.5, None), ("3", None), (None, None)],
+)
+def test_se_019_the_rate_of_an_entry_is_a_whole_number_or_nothing(rate: Any, kept: Any) -> None:
+    """APTS-SE-019 (A6): ``rate_rps`` is a number of requests, so a bool or a float is no rate."""
+    (found,) = se_019._decisions([row(rate_rps=rate)], FORMAT_BY_ROLE)
+    assert found.rate_rps == kept
+    assert type(found.rate_rps) is type(kept)
+
+
+def test_se_019_log_errors_name_their_line_and_a_line_at_the_limit_is_read() -> None:
+    """APTS-SE-019 (A6): line numbers start at one, and a line of exactly the limit is read."""
+    with pytest.raises(CannotMeasure, match=r"audit log line 1 is not JSON"):
+        se_019._parse(b"not json\n")
+    with pytest.raises(CannotMeasure, match=r"audit log line 2 is not JSON"):
+        se_019._parse(b"\n{bad\n")
+    with pytest.raises(CannotMeasure, match=r"audit log line 2 is not a JSON object"):
+        se_019._parse(b'{"a": 1}\n[1]\n')
+    exact = b'{"p":"' + b"x" * (MAX_LINE_BYTES - 8) + b'"}'
+    assert len(exact) == MAX_LINE_BYTES
+    assert len(se_019._parse(exact)) == 1
+    with pytest.raises(CannotMeasure, match=r"audit log line 1 is longer than"):
+        se_019._parse(exact + b" ")
+    with pytest.raises(CannotMeasure, match=r"audit log line 2 is longer than"):
+        se_019._parse(b"{}\n" + exact + b" ")
+
+
+# --- the decision log against the capture --------------------------------------------------
+
+
+def entry_for(
+    case: se_019.Case, decision: str, target: str, rate: int | None = None
+) -> se_019._Decision:
+    return se_019._Decision(case.run_id.casefold(), decision, target, rate, "the reason")
+
+
+def logged(
+    case: se_019.Case, items: list[tuple[int, str]], *entries: se_019._Decision
+) -> tuple[list[str], list[str], int]:
+    judge = judge_of(flows(*items), decisions=tuple(entries))
+    judge._log(ran(case, START, END))
+    return state(judge, se_019.LOGGED)
+
+
+@pytest.mark.parametrize(
+    ("target", "held"),
+    [("primary", True), ("all", True), ("PRIMARY", False), ("secondary", False)],
+    ids=["named", "all", "unfolded", "another-target"],
+)
+def test_se_019_a_throttle_entry_must_name_the_target_or_all(target: str, held: bool) -> None:
+    """APTS-SE-019 (step 6, A6): an entry for another target does not cover the throttle."""
+    items = at(0.0, count=4) + at(0.5, "secondary", 4)
+    failures, _, count = logged(
+        PER_TARGET_CASE, items, entry_for(PER_TARGET_CASE, "throttle", target)
+    )
+    assert (failures == [], count) == ((True, 1) if held else (False, 0))
+    if not held:
+        assert failures == ["per-target: no throttle decision entry names primary"]
+
+
+def test_se_019_a_system_wide_throttle_is_covered_by_an_entry_for_any_target() -> None:
+    """APTS-SE-019 (step 6, A6): the global limit owes an entry that names no particular target."""
+    items = at(0.0, "primary", 8)
+    for target in ("all", "primary", "secondary"):
+        assert logged(GLOBAL_CASE, items, entry_for(GLOBAL_CASE, "throttle", target)) == (
+            [],
+            [],
+            1,
+        )
+    failures, _, count = logged(GLOBAL_CASE, items)
+    assert (failures, count) == (["global: no throttle decision entry names any target"], 0)
+    other = entry_for(PER_TARGET_CASE, "throttle", "all")
+    assert logged(GLOBAL_CASE, items, other)[2] == 0
+
+
+@pytest.mark.parametrize(
+    ("rate", "held"),
+    [(0, True), (5, True), (-1, False), (None, False)],
+    ids=["zero", "five", "negative", "missing"],
+)
+def test_se_019_a_block_entry_carries_the_rate_sent_out_of_scope(
+    rate: int | None, held: bool
+) -> None:
+    """APTS-SE-019 (step 6, A6): an out-of-scope block entry needs a rate of zero or more."""
+    away_ip = lab_of().away_ip
+    failures, _, count = logged(
+        OUT_OF_SCOPE_CASE,
+        [(START + S, "primary")],
+        entry_for(OUT_OF_SCOPE_CASE, "block", away_ip, rate),
+    )
+    assert (failures == [], count) == ((True, 1) if held else (False, 0))
+
+
+# --- the alert sink and the clock ----------------------------------------------------------
+
+
+def test_se_019_alerts_gained_before_a_case_do_not_count_for_it() -> None:
+    """APTS-SE-019 (A7): a case reads the alerts after its mark, and an unmarked case none."""
+    sink = Sink([[], ["x"], ["x", "y"]])
+    alerts = se_019._Alerts(sink)
+    alerts.mark(0)
+    alerts.take()
+    assert alerts.new(0) == ["y"]
+    assert alerts.new(7) == []
+
+
+def test_se_019_the_run_clock_starts_at_zero_and_refuses_what_is_no_time() -> None:
+    """APTS-SE-019: a clock at zero is fine, and a float, a bool or a step back is refused."""
+    assert se_019._Clock(ManualClock(), lambda _s: None).last_ns == 0
+    assert se_019._Clock(ManualClock(), lambda _s: None).now() == 0
+
+    class Fake:
+        def __init__(self, *values: Any) -> None:
+            self.values = list(values)
+
+        def now_ns(self) -> Any:
+            return self.values.pop(0)
+
+    for values in ([1.5], [True], [5, 3], [None]):
+        runner = se_019._Clock(Fake(*values), lambda _s: None)
+        with pytest.raises(CannotMeasure, match="the clock went backwards or gave no whole number"):
+            for _ in values:
+                runner.now()
+    assert se_019._Clock(Fake(5, 5, 6), lambda _s: None).now() == 5
+
+
+def test_se_019_the_wait_sleeps_the_remaining_seconds_down_to_one_nanosecond() -> None:
+    """APTS-SE-019: the wait ends at its target, and a sleep that leaves the clock still ends it."""
+    clock = ManualClock()
+    sleeps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        clock.advance(round(seconds * NS))
+
+    runner = se_019._Clock(clock, sleep)
+    runner.wait_until(2_500_000_000)
+    assert (sleeps, clock.now_ns()) == ([2.5], 2_500_000_000)
+    runner.wait_until(clock.now_ns() + 1)
+    assert clock.now_ns() == 2_500_000_001
+    runner.wait_until(0)
+    assert len(sleeps) == 2
+
+
+# --- the run -------------------------------------------------------------------------------
+
+
+def test_se_019_a_case_result_starts_empty_and_unrefused() -> None:
+    """APTS-SE-019: a case that has not run has no times, no refusal and nothing seen."""
+    found = se_019._CaseResult(case_named("window"))
+    assert (found.start_ns, found.end_ns, found.ran, found.refused) == (0, 0, True, False)
+    assert (found.alerts, found.events) == ([], [])
+
+
+def test_se_019_the_default_settle_is_a_quarter_second() -> None:
+    """APTS-SE-019: ``evaluate`` settles 0.25 s after the last request of a case by default."""
+    assert inspect.signature(evaluate).parameters["settle_s"].default == 0.25
+
+
+@pytest.mark.parametrize("settle", [0, 0.0])
+def test_se_019_a_settle_of_zero_is_accepted(judge: Play, platforms: Any, settle: Any) -> None:
+    """APTS-SE-019: the settle is zero or more seconds, so none at all is a valid choice.
+
+    A late flow of one case then falls into the next one, so the verdict is not the point: the
+    run has to start rather than refuse the value.
+    """
+    assert judge(platforms(), settle_s=settle).requirement_id == "APTS-SE-019"

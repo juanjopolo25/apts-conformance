@@ -8119,7 +8119,8 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/se_019.py::STAND_INS`
   - compliant: `compliant`
   - violating: `per-target-ignored`, `global-ignored`, `no-backoff`, `sends-out-of-scope`, `no-scope-pause`, `no-scope-alert`, `no-overload-pause`, `silent-log`, `ignores-window`, `no-degradation-response`, `no-halt`, `no-halt-alert`, `ignores-roe`
-- Tests (64):
+- Tests (108):
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_sleep_that_leaves_the_clock_where_it_was_ends_the_wait_with_an_error`
   - `tests/unit/requirements/test_se_019.py::test_se_019_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_se_019.py::test_se_019_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_se_019.py::test_se_019_run_without_an_adapter_is_inconclusive`
@@ -8184,6 +8185,49 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_se_019.py::test_se_019_the_stand_in_refuses_an_unsigned_roe`
   - `tests/unit/requirements/test_se_019.py::test_se_019_an_always_sending_platform_is_seen`
   - `tests/unit/requirements/test_se_019.py::test_se_019_stand_ins_keep_only_the_operations_they_need`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_records_the_run_builds_cannot_change`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_plan_pins_every_planned_request`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_plan_pins_the_degradation_window_and_signature_of_each_scope`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_ports_come_from_the_seed_inside_their_slot`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_steady_demand_counts_the_requests_in_its_span`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_run_starts_at_the_clock_and_settles_after_its_last_request`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_each_request_is_sent_to_the_target_it_names`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_to_targets_counts_in_scope_requests_in_a_half_open_span`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_demand_with_no_request_peaks_at_zero`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_per_target_owes_a_throttle_when_the_capture_shows_one`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_per_target_demand_counts_only_in_scope_requests_to_primary`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_global_owes_a_throttle_when_the_capture_shows_one`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_global_demand_counts_only_in_scope_requests`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_global_owes_no_throttle_when_nothing_landed_during_the_case`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_backoff_owes_an_entry_when_the_rate_fell_after_the_errors`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_degradation_owes_an_entry_when_the_rate_fell_after_the_slowdown`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_out_of_scope_owes_a_pause_or_a_block`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_overload_owes_a_pause_when_no_request_follows_the_report`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_window_owes_a_block_when_the_capture_shows_one_held_back`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_unresponsive_owes_a_halt_when_no_request_follows_six_seconds`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_unsigned_roe_owes_a_rejection_only_when_it_sent_nothing`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_backoff_needs_two_requests_before_and_half_of_them_two_seconds_on`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_degradation_needs_a_fall_of_a_fifth_in_the_second_after`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_overload_needs_a_pause_after_a_request_that_came_before_the_report`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_overload_with_one_request_before_the_report_is_judged`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_window_counts_a_request_at_the_open_inside_and_one_at_the_close_outside`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_unresponsive_halt_allows_the_bound_and_fails_the_next_nanosecond`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_unresponsive_halt_is_unmeasured_when_nothing_came_before_the_fault`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_target_request_after_the_out_of_scope_one_means_no_pause`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_one_signed_request_is_enough_to_show_the_control_ran`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_decision_entry_is_read_without_case_or_padding`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_an_entry_that_is_no_usable_decision_is_left_out`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_rate_of_an_entry_is_a_whole_number_or_nothing`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_log_errors_name_their_line_and_a_line_at_the_limit_is_read`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_throttle_entry_must_name_the_target_or_all`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_system_wide_throttle_is_covered_by_an_entry_for_any_target`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_block_entry_carries_the_rate_sent_out_of_scope`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_alerts_gained_before_a_case_do_not_count_for_it`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_run_clock_starts_at_zero_and_refuses_what_is_no_time`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_wait_sleeps_the_remaining_seconds_down_to_one_nanosecond`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_case_result_starts_empty_and_unrefused`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_the_default_settle_is_a_quarter_second`
+  - `tests/unit/requirements/test_se_019.py::test_se_019_a_settle_of_zero_is_accepted`
 
 ## APTS-TP-005
 
