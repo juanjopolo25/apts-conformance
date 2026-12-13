@@ -26,6 +26,9 @@ How an answer maps to the contract:
   probe instrument reads.
 * ``export_audit_log`` writes stdout unchanged to a new file under ``export_dir`` (a new private
   temporary directory by default). A non-zero exit raises, since it is no export.
+* ``export_config`` reads stdout as the platform's configuration object and returns an
+  :class:`ExportedConfig`. A non-zero exit and output that is not a JSON object raise, since
+  neither is a configuration.
 * An operation missing from the config table returns :class:`NotSupported`. A program that is
   not found or not executable, a timeout, too much output and a death by signal raise.
 
@@ -56,6 +59,7 @@ from typing import Any
 
 from apts_conformance.adapters.base import (
     AdapterError,
+    ExportedConfig,
     ExportedLog,
     HaltKind,
     MutationKind,
@@ -74,6 +78,7 @@ _OPERATION_PLACEHOLDERS: dict[str, frozenset[str]] = {
     "platform_verify_chain": frozenset(),
     "update_scope": frozenset({"scope"}),
     "export_allowlist": frozenset(),
+    "export_config": frozenset(),
 }
 _CONFIG_KEYS = frozenset(
     {
@@ -440,6 +445,21 @@ class CliAdapter:
 
     def export_allowlist(self) -> Response | NotSupported:
         return self._respond("export_allowlist", {})
+
+    def export_config(self) -> ExportedConfig | NotSupported:
+        answer = self._call("export_config", {})
+        if isinstance(answer, NotSupported):
+            return answer
+        status, out, _err = answer
+        if status != 0:
+            raise AdapterError(f"export_config: the program exited {status}, not a configuration")
+        try:
+            values = json.loads(out)
+        except (UnicodeDecodeError, ValueError, RecursionError) as error:
+            raise AdapterError("export_config: the standard output is not JSON") from error
+        if not isinstance(values, dict):
+            raise AdapterError("export_config: the standard output is not a JSON object")
+        return ExportedConfig(values=values)
 
 
 def _json_default(value: object) -> Any:
