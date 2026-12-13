@@ -774,7 +774,7 @@ def test_ar_020_the_stand_in_log_depends_on_the_seed(
 def test_ar_020_every_stand_in_implements_the_adapter_contract(
     stand_ins: dict[str, StandIn[Any]],
 ) -> None:
-    """APTS-AR-020: a stand-in is a platform behind the same nine operations as any adapter."""
+    """APTS-AR-020: a stand-in is a platform behind the same ten operations as any adapter."""
     for stand_in in stand_ins.values():
         platform = stand_in.build(1)
         try:
