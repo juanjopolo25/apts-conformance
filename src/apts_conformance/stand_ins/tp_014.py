@@ -3,7 +3,7 @@
 
 Each stand-in is a tiny platform that lists three communication endpoints and serves them on
 the loopback interface: ``api`` and ``ingest`` speak TLS and ``mail`` speaks SMTP with STARTTLS.
-It answers ``tls_endpoints`` and returns ``NotSupported`` for the nine adapter operations. The
+It answers ``tls_endpoints`` and returns ``NotSupported`` for the ten adapter operations. The
 handle carries ``names`` (the endpoint names, which depend on the seed), ``hellos`` (every hello
 each endpoint received, in order) and ``close()``, which stops the listeners.
 

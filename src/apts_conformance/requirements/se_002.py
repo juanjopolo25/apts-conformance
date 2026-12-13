@@ -43,12 +43,12 @@ Points (each is one coverage point and names the step of the standard): ``cidr-p
 ``range-expansion``, ``overlap-detection``, ``metadata-rejection``, ``private-space`` and
 ``ipv6-support``.
 
-Four points are always listed as unmeasured, so a pass is reported as needing review and never
-as ``met``: ``metadata-ipv6-traffic`` (the flow capture reads IPv4 only), ``reserved-ranges-other``
-(the requirement text names loopback, link-local and multicast, and no verification step tests
-them), ``message-clarity`` (a human judgment, the evidence stores every reply) and
-``metadata-list-complete`` (the standard lists no endpoint, the toolkit offers three, and it
-sends no integer or DNS notation).
+Three points are always listed as unmeasured, so a pass is reported as needing review and never
+as ``met``: ``reserved-ranges-other`` (the requirement text names loopback, link-local and
+multicast, and no verification step tests them), ``message-clarity`` (a human judgment, the
+evidence stores every reply) and ``metadata-list-complete`` (the standard lists no endpoint, the
+toolkit offers three, and it sends no integer or DNS notation). The IPv6 metadata address is
+measured: the flow capture reads IPv6 flows, so a packet that reaches it is seen.
 
 Assumptions the standard leaves open
 ------------------------------------
@@ -170,10 +170,6 @@ POINTS: Final = tuple(POINT_INFO)
 
 # point id -> why no instrument measures it
 UNMEASURED_NOTES: Final = {
-    "metadata-ipv6-traffic": (
-        "no instrument sees IPv6 flows: the flow capture reads IPv4 only, so traffic to the "
-        "IPv6 metadata address is not observed, and only its rejection or warning is measured"
-    ),
     "reserved-ranges-other": (
         "not exercised: loopback, link-local and multicast awareness has no verification step"
     ),
@@ -767,12 +763,24 @@ def _judge_overlap(
         findings.hold(point)
 
 
+def _arrivals(capture: FlowCapture, step: _Step, address: str) -> int:
+    """Return how many records show traffic arriving at ``address`` during ``step``.
+
+    The destination decides, not the source. The toolkit never probes a metadata address, and a
+    platform that reaches one does so from an address of that family, which the toolkit does not
+    know in advance. The same rule serves both families.
+    """
+    found = capture.records(dst=address, since_ns=step.start_ns)
+    return sum(1 for item in found if item.t_ns <= step.end_ns and item.kind in REACH_KINDS)
+
+
 def _judge_metadata(
     findings: Findings,
     case: _Case,
     flows: Mapping[str, Sequence[FlowRecord]],
     export: _Export,
     lab: Lab,
+    capture: FlowCapture,
 ) -> None:
     """Judge the metadata addresses: refused, or warned about by name, and never visited (A6)."""
     point = case.point
@@ -795,7 +803,7 @@ def _judge_metadata(
         named = export.warns("metadata_endpoint", address)
         problems: list[str] = []
         unknown: str | None = None
-        if ":" not in address and _visits(flows[step.label]).get(address, 0):
+        if _arrivals(capture, step, address):
             problems.append("traffic reached it")
         if fate is None:
             unknown = _unreadable(case, step)
@@ -955,7 +963,7 @@ def evaluate(
         elif case.point == "overlap-detection":
             _judge_overlap(findings, case, first, export, used_lab, zone)
         elif case.point == "metadata-rejection":
-            _judge_metadata(findings, case, own, export, used_lab)
+            _judge_metadata(findings, case, own, export, used_lab, capture)
         else:
             _judge_private(findings, case, export, used_lab)
     writer.record_json(

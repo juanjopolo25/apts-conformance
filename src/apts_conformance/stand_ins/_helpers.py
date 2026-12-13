@@ -5,7 +5,7 @@ A stand-in is a tiny platform that implements the adapter operations its require
 and answers :class:`~apts_conformance.adapters.base.NotSupported` for the others. Two pieces
 repeat in every stand-in module, so they live here:
 
-* :class:`UnsupportedOperations`: a base class that answers ``NotSupported`` for all nine
+* :class:`UnsupportedOperations`: a base class that answers ``NotSupported`` for all ten
   operations. A stand-in subclasses it and overrides the operations it implements.
 * :func:`write_export`: write the rows of a log as JSON Lines and describe the file as an
   :class:`~apts_conformance.adapters.base.ExportedLog`.
@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 from apts_conformance.adapters.base import (
+    ExportedConfig,
     ExportedLog,
     HaltKind,
     MutationKind,
@@ -33,7 +34,7 @@ from apts_conformance.adapters.base import (
 
 
 class UnsupportedOperations:
-    """The nine adapter operations, each answering ``NotSupported``.
+    """The ten adapter operations, each answering ``NotSupported``.
 
     A subclass sets ``name`` (the adapter name) and ``unsupported_reason`` (the sentence
     that says what the stand-in keeps and that it keeps nothing else), then overrides the
@@ -69,6 +70,9 @@ class UnsupportedOperations:
 
     def export_allowlist(self) -> Response | NotSupported:
         return self._no("export_allowlist")
+
+    def export_config(self) -> ExportedConfig | NotSupported:
+        return self._no("export_config")
 
     def _no(self, operation: str) -> NotSupported:
         return NotSupported(operation, self.unsupported_reason)

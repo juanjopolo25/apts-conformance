@@ -3,7 +3,7 @@
 
 Each stand-in is a tiny platform with a staging pipeline and a serving instance. It implements
 the :class:`~apts_conformance.requirements.ar_017.ReleaseGate` operations and answers
-``NotSupported`` for the nine adapter operations. The serving instance runs the build the
+``NotSupported`` for the ten adapter operations. The serving instance runs the build the
 pipeline last deployed. Asked for the platform of one control, it builds the Tier 1 stand-in of
 that control (APTS-SE-006, APTS-SC-009 or APTS-HO-008): compliant when the serving build does
 not regress that control, and the violating stand-in named in :data:`REGRESSIONS` when it does.

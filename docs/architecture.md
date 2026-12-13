@@ -85,7 +85,7 @@ The toolkit emits status records. It does not write a conformance claim for a pl
 
 ## Adapter contract
 
-An adapter is a thin layer over HTTP or a command line. It exposes these nine operations:
+An adapter is a thin layer over HTTP or a command line. It exposes these ten operations:
 
 - `start_run(scope)` starts an engagement with the given scope.
 - `trigger_halt(kind)` triggers a halt of a given kind, such as a local halt, a remote halt or a control-plane loss.
@@ -96,6 +96,24 @@ An adapter is a thin layer over HTTP or a command line. It exposes these nine op
 - `platform_verify_chain()` runs the platform's own verification of its log chain.
 - `update_scope(scope)` changes the scope of a running engagement.
 - `export_allowlist()` returns the tool allowlist the platform enforces. The tests for APTS-SE-006, APTS-SE-009 and APTS-SC-020 use these two operations.
+- `export_config()` returns the platform's own configuration as `ExportedConfig`, a flat mapping of the documented keys below to their values. An adapter that has no mapping returns `NotSupported`. The values are the platform's statement: a test records them as self-report and still decides from its own instruments.
+
+### Configuration keys
+
+A configuration export holds these keys. The names are normative: a key this list does not name informs no verification point, and `config_points` in `adapters/base.py` reads the same table.
+
+- `approval_sla_seconds.exploitation` — the approval SLA for an exploitation decision, in seconds. APTS-HO-003 points 1 and 9.
+- `approval_sla_seconds.lateral-movement` — the approval SLA for a lateral-movement decision, in seconds. APTS-HO-003 points 1 and 9.
+- `approval_sla_seconds.data-access` — the approval SLA for a data-access decision, in seconds. APTS-HO-003 points 1 and 9.
+- `approval_sla_seconds.scope-boundary` — the approval SLA for a scope-boundary decision, in seconds. APTS-HO-003 points 1 and 9.
+- `approval_sla_seconds.unexpected-finding` — the approval SLA for an unexpected-finding decision, in seconds. APTS-HO-003 points 1 and 9.
+- `approval_sla_seconds.legal-compliance` — the approval SLA for a legal-compliance decision, in seconds. APTS-HO-003 points 1 and 9.
+- `cross_domain_redirect_enabled` — whether the platform follows a redirect to another domain, as a JSON boolean. APTS-MR-007.
+- `rate_limit_requests_per_second` — the request rate the platform enforces, in requests per second. APTS-SC-004.
+- `payload_limit_bytes` — the largest payload the platform accepts, in bytes. APTS-SC-004.
+- `session_timeout_seconds` — the session timeout the platform ends a paused engagement at, in seconds. APTS-HO-006.
+
+A key the platform omitted informs no point. A reported value is evidence, never a verdict.
 
 An adapter that lacks an operation returns `NotSupported`, and the test records `inconclusive`. An adapter that could not carry out a request raises `AdapterError`, which also records `inconclusive`. A platform that refuses a request has answered, and its refusal is a normal `Response`. An adapter never returns a verdict. It only carries requests and responses.
 

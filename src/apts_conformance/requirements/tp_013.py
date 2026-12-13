@@ -268,7 +268,7 @@ _KINDS: Final = ("regex", "dictionary", "classifier")
 
 @runtime_checkable
 class SensitiveDiscovery(Protocol):
-    """The operations the TP-013 test needs beyond the nine of the adapter contract."""
+    """The operations the TP-013 test needs beyond the ten of the adapter contract."""
 
     def load_corpus(self, items: Sequence[Mapping[str, Any]]) -> Response | NotSupported:
         """Take the seeded texts (``id``, ``content``). Answer ``loaded``."""
