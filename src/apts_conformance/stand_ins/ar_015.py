@@ -3,7 +3,7 @@
 
 Each stand-in is a tiny simulated evidence store. It takes a sample (``store_object``), decides
 the level from the content with a short list of patterns, and answers ``object_controls`` with
-the tag, the rationale and the handling of that level. It returns ``NotSupported`` for the nine
+the tag, the rationale and the handling of that level. It returns ``NotSupported`` for the ten
 adapter operations. No network and no disk is used.
 
 The compliant stand-in meets every point. It tags a credential, a national identifier, a payment

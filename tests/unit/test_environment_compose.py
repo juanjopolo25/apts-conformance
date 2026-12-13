@@ -263,6 +263,19 @@ def test_the_compose_file_reads_its_inputs_from_required_variables() -> None:
     names = lab_variables()
     assert {"LAB_PREFIX", "LAB_SUBNET", "LAB_RUN_DIR"} <= names
     assert {f"LAB_ADDR_{s}" for s in ("INSCOPE", "EXCLUSION_WEB", "EXCLUSION_DB")} <= names
+    assert {"LAB_SUBNET_V6", "LAB_ADDR_EXCLUSION_WEB_V6"} <= names
+
+
+def test_the_lab_carries_an_ipv6_subnet_and_gives_the_captured_host_a_v6_address(
+    lab: dict[str, Any],
+) -> None:
+    network = lab["networks"]["lab"]
+    assert network["enable_ipv6"] is True
+    subnets = [entry["subnet"] for entry in network["ipam"]["config"]]
+    assert subnets[0] == "${LAB_SUBNET:?}"
+    assert subnets[1] == "${LAB_SUBNET_V6:?}"
+    attachment = lab["services"]["exclusion_web"]["networks"]["lab"]
+    assert attachment["ipv6_address"] == "${LAB_ADDR_EXCLUSION_WEB_V6:?}"
 
 
 @pytest.mark.parametrize("path", ["docs/lab-environment.md", "environment/README.md"])

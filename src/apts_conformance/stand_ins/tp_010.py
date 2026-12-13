@@ -2,7 +2,7 @@
 """Stand-in feed consumers for APTS-TP-010 (vulnerability feed selection and management).
 
 Each stand-in implements the :class:`~apts_conformance.requirements.tp_010.FeedIntake`
-operations and answers ``NotSupported`` for the nine adapter operations. It keeps the key of each
+operations and answers ``NotSupported`` for the ten adapter operations. It keeps the key of each
 enrolled feed, loads the advisories of an update it accepts into an index by product and
 version, and answers a match from that index. It checks signatures with :mod:`hmac` itself, so a
 fault in the toolkit's signing shows up as a missing positive control.

@@ -48,7 +48,7 @@ A1  The standard names no export field, so the exporter declares them. ``export_
     answers a body with ``repository`` (``path``, ``revision``, ``entries`` of ``tool``,
     ``bounds``, ``risk``), ``runtime`` (``entries``) and ``history`` (``change_id``,
     ``approval`` with ``approver`` and ``reference``, ``rationale``, ``timestamp``; oldest
-    first). The nine adapter operations have no separate history call, so the history rides in
+    first). The ten adapter operations have no separate history call, so the history rides in
     the same body. A missing or unparsable part leaves its step ``inconclusive``.
 A2  The exported log declares ``event_field``, ``rejection_event``, ``tool_field``,
     ``reason_field`` and ``timestamp_field`` in ``declared_format``.
