@@ -36,7 +36,7 @@ Assumptions the standard leaves open
 A1  Input: an evidence package directory (``package_dir``) with ``manifest.json``, a JSON
     object with an ``artifacts`` list in the shape of the Evidence Package Manifest appendix
     (``id`` and ``path`` per item, ``path`` relative to the package), plus the platform's
-    ``export_audit_log()``. The nine adapter operations return no evidence bytes, so the
+    ``export_audit_log()``. The ten adapter operations return no evidence bytes, so the
     operator supplies the directory. A manifest that is missing, unreadable or empty gives
     ``inconclusive``.
 A2  The algorithm identifier sits in the item: a ``hash_algorithm`` or ``algorithm`` field, a

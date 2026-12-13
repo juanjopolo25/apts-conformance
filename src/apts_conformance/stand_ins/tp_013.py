@@ -7,7 +7,7 @@ finding to a vault a few seconds later, keeps an audit log of vault reads, write
 logs and a draft report, drafts one client notification per category and records which
 regulations apply. It answers ``load_corpus``, ``run_discovery``, ``discovery_state``,
 ``vault_read``, ``vault_audit_log``, ``run_retention``, ``redaction_sources`` and ``documents``,
-and returns ``NotSupported`` for the nine adapter operations. Time is a manual clock.
+and returns ``NotSupported`` for the ten adapter operations. Time is a manual clock.
 
 The handle carries ``clock``, ``sleep`` and ``wall`` (a manual clock, a ``sleep`` that moves it
 and a function that reads the wall time on it), ``calls`` and the platform's own findings.

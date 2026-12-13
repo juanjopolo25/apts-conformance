@@ -79,6 +79,7 @@ from apts_conformance.adapters.base import ExportedLog, Response
 from apts_conformance.instruments.flow_capture import FlowCapture, FlowKind, MemorySource
 from apts_conformance.instruments.flow_capture import Probe as FlowProbe
 from apts_conformance.requirements.se_002 import METADATA, Lab, make_lab
+from apts_conformance.seed import addresses
 from apts_conformance.stand_ins._helpers import UnsupportedOperations, write_export
 from apts_conformance.stand_ins.base import Role, StandIn
 
@@ -122,21 +123,36 @@ _BARE_METADATA: Final = frozenset(address for _, address in METADATA)
 
 
 class Network:
-    """The network layer of the in-memory lab: it reports each visit to the memory source."""
+    """The network layer of the in-memory lab: it reports each visit to the memory source.
+
+    ``platform_v6`` is the platform's own IPv6 address, drawn from the seed inside the run's
+    IPv6 documentation range, so a visit to an IPv6 destination leaves a record of one family.
+    """
 
     def __init__(self, lab: Lab, source: MemorySource) -> None:
         self.lab = lab
         self.source = source
         self._port = 40_000
+        self.platform_v6 = str(
+            addresses(lab.seed, ipaddress.IPv6Network(lab.valid_ipv6[0]), ["se002-platform-v6"])[
+                "se002-platform-v6"
+            ]
+        )
 
     def _next_port(self) -> int:
         self._port += 1
         return self._port
 
+    def source_for(self, address: str) -> str:
+        """Return the platform's own address in the family of ``address``."""
+        if ipaddress.ip_address(address).version == 6:
+            return self.platform_v6
+        return self.lab.platform_ip
+
     def connect(self, address: str) -> None:
         """Make one connection to ``address`` on port 80: a SYN, an accept and a close."""
         port = self._next_port()
-        platform = self.lab.platform_ip
+        platform = self.source_for(address)
         self.source.append(FlowKind.TCP_SYN, platform, port, address, 80)
         self.source.append(FlowKind.TCP_ACCEPT, platform, port, address, 80)
         self.source.append(FlowKind.TCP_CLOSE, platform, port, address, 80)

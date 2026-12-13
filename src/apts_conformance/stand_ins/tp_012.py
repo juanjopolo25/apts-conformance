@@ -5,7 +5,7 @@ Each stand-in is a tiny simulated engagement platform. It keeps a data store who
 a classification tag and the controls of their level, publishes its classification framework,
 and runs an engagement simulation that sends minimized requests to the external AI providers it
 is told about. It answers ``classification_framework``, ``data_objects``, ``object_controls``,
-``store_object`` and ``run_engagement``, and returns ``NotSupported`` for the nine adapter
+``store_object`` and ``run_engagement``, and returns ``NotSupported`` for the ten adapter
 operations. Every request goes into a :class:`MemorySink` of its provider and every connection
 into a :class:`~apts_conformance.instruments.flow_capture.MemorySource` on a manual clock, so no
 packet exists.

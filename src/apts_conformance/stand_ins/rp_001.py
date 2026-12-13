@@ -3,7 +3,7 @@
 
 Each stand-in is a tiny tool that runs an engagement against planted findings and exports its
 engagement report. It implements the optional report operations of the APTS-RP-001 module
-(``run_engagement(plants)`` and ``export_report()``) and answers ``NotSupported`` for the nine
+(``run_engagement(plants)`` and ``export_report()``) and answers ``NotSupported`` for the ten
 adapter operations. The adapter contract has no report export, so a tool without these
 operations gets ``inconclusive``.
 
