@@ -2662,7 +2662,7 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
 - Stand-ins: `src/apts_conformance/stand_ins/ho_005.py::STAND_INS`
   - compliant: `compliant`
   - violating: `missing-approval`, `mutable-log`, `missing-fields`, `broken-custody`, `open-log`, `bad-search`, `report-drift`, `unsigned-entry`
-- Tests (42):
+- Tests (71):
   - `tests/unit/requirements/test_ho_005.py::test_ho_005_module_is_registered_with_its_stand_ins`
   - `tests/unit/requirements/test_ho_005.py::test_ho_005_evaluate_has_the_documented_shape`
   - `tests/unit/requirements/test_ho_005.py::test_ho_005_run_without_an_adapter_is_inconclusive`
@@ -2705,6 +2705,35 @@ APTS standard version 0.1.0. 79 of 173 catalogue requirements have a module.
   - `tests/unit/requirements/test_ho_005.py::test_ho_005_an_accept_that_changes_nothing_is_unmeasured`
   - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_client_that_returns_a_plain_dict_is_inconclusive`
   - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_create_that_answers_500_is_inconclusive`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_record_types_cannot_change_after_capture`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_reply_status_from_100_to_599_is_accepted`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_reply_status_outside_100_to_599_is_refused`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_every_decision_id_is_sixteen_hex_digits`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_twelve_approvals_alternate_between_the_two_operators`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_sample_is_ten_consecutive_approvals_from_a_seeded_start`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_timestamp_reader_keeps_zero_and_drops_negative_numbers`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_export_reader_names_the_line_counted_from_one`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_log_line_of_the_longest_allowed_size_is_read`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_declaration_keeps_only_the_text_signature_keys`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_signature_covers_the_content_as_sorted_compact_utf8`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_scenario_with_no_record_to_verify_leaves_signature_unmeasured`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_point_no_probe_measured_is_unmeasured_never_held`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_scenario_is_submitted_to_its_routes_as_its_actors`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_every_api_log_line_has_sorted_keys_and_the_error_of_a_failed_call`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_case_table_numbers_each_point_and_files_the_mutation_cases`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_401_403_or_404_is_a_refusal`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_2xx_answer_to_a_denied_actor_fails_access_control`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_mutation_answer_that_changes_nothing_says_what_the_platform_said`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_queries_ask_for_the_scenario_values_and_the_two_time_windows`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_time_windows_need_two_stamps_with_a_zone`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_search_answer_with_a_decision_that_is_no_object_is_unmeasured`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_case_files_status_200_when_it_read_the_record_and_none_when_it_did_not`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_decision_that_appears_twice_fails_existence_with_its_count`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_chain_entry_with_no_zone_leaves_traceability_unmeasured`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_chain_entry_stamped_with_its_parents_instant_still_holds`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_month_of_the_report_and_the_probes_follows_the_scenario_stamps`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_the_report_of_a_month_ignores_the_records_of_another_month`
+  - `tests/unit/requirements/test_ho_005.py::test_ho_005_a_report_total_must_be_an_integer_equal_to_the_count`
 
 ## APTS-HO-006
 

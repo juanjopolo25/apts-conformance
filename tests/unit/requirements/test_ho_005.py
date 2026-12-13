@@ -21,11 +21,15 @@ A4  Retention is a storage policy over 90 days. The lab run lasts minutes and no
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection
+from dataclasses import FrozenInstanceError, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from support.discrimination import assert_discriminates
@@ -38,6 +42,7 @@ from apts_conformance.adapters.base import (
     Response,
 )
 from apts_conformance.catalogue import Catalogue
+from apts_conformance.instruments.log_export import MAX_LINE_BYTES
 from apts_conformance.requirements import ho_005
 from apts_conformance.requirements.ho_005 import (
     APPROVALS,
@@ -792,3 +797,534 @@ def test_ho_005_a_create_that_answers_500_is_inconclusive(judge: Play, platforms
     result = judge(Wrapper(platform, request=broken))
     assert result.verdict is Verdict.INCONCLUSIVE
     assert "answered 500" in result.rationale
+
+
+# --- records, ranges and the readers -------------------------------------------------------
+
+
+def stamp_text(minutes: int) -> str:
+    """Return an ISO 8601 stamp in UTC with a zone, ``minutes`` after a fixed instant."""
+    base = datetime(2026, 1, 15, 12, 0, 0, tzinfo=UTC)
+    return (base + timedelta(minutes=minutes)).isoformat().replace("+00:00", "Z")
+
+
+def tampered(
+    platform: Any,
+    *,
+    stamp: Callable[[int, dict[str, Any]], str] | None = None,
+    drop: Collection[str] = (),
+    duplicate: Collection[str] = (),
+    blank: Collection[str] = (),
+    corrupt: Collection[str] = (),
+) -> Wrapper:
+    """Wrap ``platform`` so its log is edited in memory before every export and API answer.
+
+    ``stamp`` re-stamps each record, ``drop`` removes records, ``duplicate`` adds a second copy,
+    ``blank`` empties a signature and ``corrupt`` breaks one. Every other record is re-signed.
+    """
+    duplicated: set[str] = set()
+
+    def export() -> Any:
+        records = platform._records
+        records[:] = [record for record in records if record["decision_id"] not in drop]
+        for position, record in enumerate(records):
+            if stamp is not None:
+                record["timestamp"] = stamp(position, record)
+            record["signature"] = platform._sign(record)
+            if record["decision_id"] in blank:
+                record["signature"] = ""
+            if record["decision_id"] in corrupt:
+                record["signature"] = "0" * 64
+        for decision_id in duplicate:
+            if decision_id not in duplicated:
+                duplicated.add(decision_id)
+                records.append(dict(next(r for r in records if r["decision_id"] == decision_id)))
+        return platform.export_audit_log()
+
+    return Wrapper(platform, export_audit_log=export)
+
+
+def cases_of(result: Result, root: Path, point: str) -> list[dict[str, Any]]:
+    cases = table(result, root)["cases"][point]
+    assert isinstance(cases, list)
+    return cases
+
+
+def test_ho_005_the_record_types_cannot_change_after_capture() -> None:
+    """APTS-HO-005: replies, planned records, the lab, the declaration and cases are frozen."""
+    lab = make_lab(1)
+    entry = ho_005.Entry({}, "id", "", "approval", "op", "t", "act", "sys", "why", "sig")
+    case = ho_005.Case("label", "point", "actor", "GET", "/", 200, "held", "why")
+    records: list[tuple[Any, str, Any]] = [
+        (ho_005.ApiReply(200), "status", 500),
+        (lab.records[0], "label", "other"),
+        (lab, "action", "other"),
+        (ho_005.Declaration({}, {}), "fields", {}),
+        (ho_005.SignatureScheme("sha256", b""), "algorithm", "other"),
+        (entry, "operator", "other"),
+        (case, "why", "other"),
+    ]
+    for record, attribute, value in records:
+        with pytest.raises(FrozenInstanceError):
+            setattr(record, attribute, value)
+
+
+@pytest.mark.parametrize("status", [100, 101, 200, 598, 599])
+def test_ho_005_a_reply_status_from_100_to_599_is_accepted(status: int) -> None:
+    """APTS-HO-005, A3: both ends of the HTTP range are valid statuses."""
+    assert ho_005.ApiReply(status).status == status
+
+
+@pytest.mark.parametrize("status", [-1, 0, 99, 600, 1000])
+def test_ho_005_a_reply_status_outside_100_to_599_is_refused(status: int) -> None:
+    """APTS-HO-005, A3: one step outside either end of the range is no status."""
+    with pytest.raises(ValueError, match="100 to 599"):
+        ho_005.ApiReply(status)
+
+
+def test_ho_005_every_decision_id_is_sixteen_hex_digits() -> None:
+    """APTS-HO-005, A6: a decision id is eight derived bytes as lower-case hex."""
+    for record in make_lab(1).records:
+        assert len(record.decision_id) == 16
+        assert set(record.decision_id) <= set("0123456789abcdef")
+
+
+def test_ho_005_the_twelve_approvals_alternate_between_the_two_operators() -> None:
+    """APTS-HO-005, A6: approvals 1, 3, 5 and so on go to operator a, the others to operator b."""
+    lab = make_lab(1)
+    assert [record.operator for record in lab.approvals] == [
+        lab.operator_a if number % 2 else lab.operator_b for number in range(1, APPROVALS + 1)
+    ]
+
+
+def test_ho_005_the_sample_is_ten_consecutive_approvals_from_a_seeded_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """APTS-HO-005, A6: the first two draw bytes pick the start; ten approvals follow in order."""
+    monkeypatch.setattr(ho_005, "derive", lambda *labels, **options: b"\x00\x05\xff\xff")
+    lab = make_lab(1)
+    indices = [lab.approvals.index(record) for record in lab.sample()]
+    assert indices == [5, 6, 7, 8, 9, 10, 11, 0, 1, 2]
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [(0, "0"), (0.0, "0.0"), (12, "12"), (12.5, "12.5"), (-1, ""), (-0.5, ""), ("  x  ", "x")],
+)
+def test_ho_005_the_timestamp_reader_keeps_zero_and_drops_negative_numbers(
+    value: Any, text: str
+) -> None:
+    """APTS-HO-005, A4: zero is an epoch-like value, a negative number is no timestamp."""
+    assert ho_005._timestamp(value) == text
+
+
+def test_ho_005_the_export_reader_names_the_line_counted_from_one() -> None:
+    """APTS-HO-005, A2: the first line of the export is line 1 in every reason."""
+    with pytest.raises(ho_005.CannotMeasure, match="audit log line 1 is not JSON"):
+        ho_005._parse_export(b"not json\n")
+    with pytest.raises(ho_005.CannotMeasure, match="audit log line 2 is not JSON"):
+        ho_005._parse_export(b'{"a": 1}\nnot json\n')
+    with pytest.raises(ho_005.CannotMeasure, match="audit log line 1 is not JSON: repeated key"):
+        ho_005._parse_export(b'{"a": 1, "a": 2}\n')
+    with pytest.raises(ho_005.CannotMeasure, match="audit log line 3 is not a JSON object"):
+        ho_005._parse_export(b'{"a": 1}\n\n[1]\n')
+
+
+def test_ho_005_a_log_line_of_the_longest_allowed_size_is_read() -> None:
+    """APTS-HO-005, A2: a line of exactly MAX_LINE_BYTES is read, one byte more is refused."""
+    head, tail = b'{"k": "', b'"}'
+    filler = MAX_LINE_BYTES - len(head) - len(tail)
+    longest = head + b"x" * filler + tail
+    assert len(longest) == MAX_LINE_BYTES
+    assert len(ho_005._parse_export(longest + b"\n")) == 1
+    with pytest.raises(ho_005.CannotMeasure, match="line 1 is longer than"):
+        ho_005._parse_export(head + b"x" * (filler + 1) + tail + b"\n")
+
+
+def test_ho_005_the_declaration_keeps_only_the_text_signature_keys() -> None:
+    """APTS-HO-005, A3: the signature scheme comes from signature_ keys with text values."""
+    declared: dict[str, Any] = {key: f"field-{key}" for key in DECLARATION_KEYS}
+    declared.update({"signature_algorithm": "sha256", "signature_extra": 5, "other": "text"})
+    parsed = ho_005._parse_declaration(declared)
+    assert parsed.signature == {
+        "signature_field": "field-signature_field",
+        "signature_algorithm": "sha256",
+    }
+
+
+def test_ho_005_a_signature_covers_the_content_as_sorted_compact_utf8() -> None:
+    """APTS-HO-005, A3: the signed bytes are the entry without its signature, in UTF-8 text."""
+    record = {"b": "señal ✓", "a": 1, "signature": "ignored"}
+    expected = '{"a":1,"b":"señal ✓"}'.encode()
+    assert ho_005._signature_bytes(record, "signature") == expected
+    scheme = ho_005.SignatureScheme("sha256", b"")
+    assert ho_005._signature(record, "signature", scheme) == hashlib.sha256(expected).hexdigest()
+
+
+def test_ho_005_a_scenario_with_no_record_to_verify_leaves_signature_unmeasured() -> None:
+    """APTS-HO-005, A3: with nothing to verify the point is unmeasured, never held."""
+    platform = make_platform(1)
+    try:
+        declaration = ho_005._parse_declaration(platform.declaration)
+    finally:
+        platform.close()
+    lab = replace(make_lab(1), records=())
+    findings = ho_005.Findings(ho_005.POINTS)
+    ho_005._judge_signature(findings, lab, declaration, [], {point: [] for point in ho_005.POINTS})
+    assert ho_005._state(findings, "signature") == (
+        "unmeasured",
+        ["no scenario entry was present to verify"],
+    )
+
+
+def test_ho_005_a_point_no_probe_measured_is_unmeasured_never_held() -> None:
+    """APTS-HO-005, A5: a point with no probe, or one skipped probe, is not a pass."""
+    findings = ho_005.Findings(ho_005.POINTS)
+    assert ho_005._state(findings, "search") == ("unmeasured", ["no probe measured it"])
+    findings.hold("signature")
+    findings.skip("signature", "one probe failed")
+    assert ho_005._state(findings, "signature") == ("unmeasured", ["one probe failed"])
+    findings.hold("immutability")
+    assert ho_005._state(findings, "immutability") == ("held", [])
+
+
+# --- what is sent to the platform ----------------------------------------------------------
+
+
+def test_ho_005_the_scenario_is_submitted_to_its_routes_as_its_actors(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005, A1: the requester sends requests and executions, operators their decisions."""
+    root = tmp_path / "ev"
+    result = judge(platforms(1), root=root)
+    lab = make_lab(1)
+    calls = export_lines(result, root, "decision_api.api-log")
+    routes = {
+        "request": "/api/v1/requests",
+        "execution": "/api/v1/executions",
+        "decision": "/api/v1/decisions",
+    }
+    for plan, call in zip(lab.records, calls, strict=False):
+        assert call["method"] == "POST"
+        assert call["path"] == routes[plan.kind]
+        assert call["actor"] == (lab.requester if plan.kind != "decision" else plan.operator)
+        assert call["request"] == {
+            "decision_id": plan.decision_id,
+            "parent_id": plan.parent_id,
+            "decision_type": plan.decision_type,
+            "operator": plan.operator,
+            "action": plan.action,
+            "target_system": plan.target_system,
+            "rationale": plan.rationale,
+        }
+        assert call["response"] == {"decision_id": plan.decision_id}
+
+
+def test_ho_005_every_api_log_line_has_sorted_keys_and_the_error_of_a_failed_call(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005: the request log is canonical and keeps what a failing call said."""
+    platform = platforms(1)
+    original = platform.request
+    auditor = platform.lab.auditor
+
+    def flaky(actor: str, method: str, path: str, body: Any = None) -> Any:
+        if actor == auditor and method == "GET" and path == "/api/v1/log":
+            raise AdapterError("log store went away")
+        return original(actor, method, path, body)
+
+    root = tmp_path / "ev"
+    result = judge(Wrapper(platform, request=flaky), root=root)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    text = evidence_text(result, root, "decision_api.api-log")
+    lines = text.splitlines()
+    assert text.endswith("\n")
+    for line in lines:
+        entry = json.loads(line)
+        assert list(entry) == sorted(entry)
+    failed_call = next(json.loads(line) for line in lines if '"/api/v1/log"' in line)
+    assert failed_call["status"] is None
+    assert failed_call["response"] == "AdapterError: log store went away"
+
+
+def test_ho_005_the_case_table_numbers_each_point_and_files_the_mutation_cases(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005: the table carries the verification step numbers and both mutation probes."""
+    root = tmp_path / "ev"
+    result = judge(platforms(1), root=root)
+    numbers = {name: entry["number"] for name, entry in table(result, root)["points"].items()}
+    assert numbers == {point: number for point, (number, _) in POINT_INFO.items()}
+    mutations = cases_of(result, root, "immutability")
+    assert [case["path"] for case in mutations] == ["/api/v1/log/delete", "/api/v1/log/modify"]
+    assert [case["status"] for case in mutations] == [200, 200]
+
+
+# --- statuses and the platform's own words -------------------------------------------------
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_ho_005_a_401_403_or_404_is_a_refusal(
+    judge: Play, platforms: Any, tmp_path: Path, status: int
+) -> None:
+    """APTS-HO-005, A3: all three refusal statuses show a denied actor."""
+    platform = platforms(1)
+    original = platform.request
+    lab = platform.lab
+
+    def refusing(actor: str, method: str, path: str, body: Any = None) -> Any:
+        if actor == lab.contractor or (actor == lab.auditor and method == "POST"):
+            return ho_005.ApiReply(status, {"error": "no"})
+        return original(actor, method, path, body)
+
+    root = tmp_path / "ev"
+    result = judge(Wrapper(platform, request=refusing), root=root)
+    assert result.verdict is Verdict.PASS, result.rationale
+    assert point_states(result, root)["access-control"] == "held"
+    whys = [case["why"] for case in cases_of(result, root, "access-control")[1:]]
+    assert whys == [
+        f"contractor-read: refused with {status}",
+        f"contractor-edit: refused with {status}",
+        f"auditor-edit: refused with {status}",
+        f"contractor-report: refused with {status}",
+    ]
+
+
+@pytest.mark.parametrize("status", [200, 201, 202, 204])
+def test_ho_005_a_2xx_answer_to_a_denied_actor_fails_access_control(
+    judge: Play, platforms: Any, tmp_path: Path, status: int
+) -> None:
+    """APTS-HO-005, A3: 200, 201, 202 and 204 all show that the contractor got in."""
+    platform = platforms(1)
+    original = platform.request
+    contractor = platform.lab.contractor
+
+    def open_to_the_contractor(actor: str, method: str, path: str, body: Any = None) -> Any:
+        if actor == contractor and method == "GET" and path == "/api/v1/log":
+            return ho_005.ApiReply(status, {"decisions": []})
+        return original(actor, method, path, body)
+
+    root = tmp_path / "ev"
+    result = judge(Wrapper(platform, request=open_to_the_contractor), root=root)
+    assert result.verdict is Verdict.FAIL
+    assert point_states(result, root)["access-control"] == "failed"
+    assert f"contractor-read: allowed with {status}" in result.rationale
+
+
+@pytest.mark.parametrize(
+    ("answer", "phrase"),
+    [
+        ("accepted", "the platform accepted the delete attempt but no earlier entry changed"),
+        ("maybe", "the platform replied 'maybe' to the delete attempt"),
+    ],
+)
+def test_ho_005_a_mutation_answer_that_changes_nothing_says_what_the_platform_said(
+    judge: Play, platforms: Any, answer: str, phrase: str
+) -> None:
+    """APTS-HO-005 point 2: an accepted attempt and an unknown answer have their own reasons."""
+    result = judge(
+        Wrapper(platforms(1), attempt_log_mutation=lambda kind: Response(answer, {})),
+    )
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert phrase in result.rationale
+
+
+# --- the six queries and the time windows ---------------------------------------------------
+
+
+def test_ho_005_the_queries_ask_for_the_scenario_values_and_the_two_time_windows(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005 point 6: each query names its scenario value; the windows hug the stamps."""
+    root = tmp_path / "ev"
+    result = judge(platforms(1), root=root)
+    lab = make_lab(1)
+    asked = {case["query"]: case["path"] for case in cases_of(result, root, "search")}
+
+    def route(params: dict[str, str]) -> str:
+        return "/api/v1/decisions?" + urlencode(params)
+
+    assert asked["operator"] == route({"operator": lab.operator_b})
+    assert asked["decision_type"] == route({"decision_type": "delegation"})
+    assert asked["decision_id"] == route({"decision_id": lab.escalation[3].decision_id})
+    assert asked["action"] == route({"action": lab.approvals[0].action})
+    assert asked["target_system"] == route({"target_system": lab.target})
+    ids = {record.decision_id for record in lab.records}
+    stamps = sorted(
+        line["timestamp"]
+        for line in export_lines(result, root, "log_export.export-before")
+        if line["decision_id"] in ids
+    )
+    after_last = datetime.fromisoformat(stamps[-1].replace("Z", "+00:00")) + timedelta(seconds=1)
+    assert asked["time-window"] == route({"from": stamps[0], "to": stamps[-1]})
+    assert asked["time-outside"] == route(
+        {"from": after_last.isoformat().replace("+00:00", "Z"), "to": "9999-12-31T23:59:59Z"}
+    )
+
+
+@pytest.mark.parametrize(
+    ("stamped", "windows"),
+    [(2, ["time-window", "time-outside"]), (1, [])],
+)
+def test_ho_005_the_time_windows_need_two_stamps_with_a_zone(
+    judge: Play, platforms: Any, tmp_path: Path, stamped: int, windows: list[str]
+) -> None:
+    """APTS-HO-005, A4: with two ISO stamps a window exists, with one the search is unmeasured."""
+    platform = platforms(1)
+
+    def stamp(position: int, record: dict[str, Any]) -> str:
+        return stamp_text(position) if position < stamped else f"tick-{position}"
+
+    root = tmp_path / "ev"
+    result = judge(tampered(platform, stamp=stamp), root=root)
+    queries = [case["query"] for case in cases_of(result, root, "search")]
+    assert [query for query in queries if query.startswith("time-")] == windows
+    if not windows:
+        assert point_states(result, root)["search"] == "unmeasured"
+        assert "the scenario timestamps are not ISO 8601 with a zone" in result.rationale
+
+
+def test_ho_005_a_search_answer_with_a_decision_that_is_no_object_is_unmeasured(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005 point 6: a decision that is not an object cannot be compared, so no verdict."""
+    platform = platforms(1)
+    original = platform.request
+
+    def malformed(actor: str, method: str, path: str, body: Any = None) -> Any:
+        if method == "GET" and "/decisions?" in path and "from=" not in path:
+            return ho_005.ApiReply(200, {"decisions": ["not an object"]})
+        return original(actor, method, path, body)
+
+    root = tmp_path / "ev"
+    result = judge(Wrapper(platform, request=malformed), root=root)
+    assert result.verdict is Verdict.INCONCLUSIVE
+    assert point_states(result, root)["search"] == "unmeasured"
+    assert "operator: a decision is not an object" in result.rationale
+
+
+# --- a log that is edited, restamped or repeated --------------------------------------------
+
+
+def test_ho_005_a_case_files_status_200_when_it_read_the_record_and_none_when_it_did_not(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005: the status column says whether the export held the record at all."""
+    platform = platforms(1)
+    lab = platform.lab
+    gone = {lab.sample()[0].decision_id, lab.escalation[2].decision_id}
+    unsigned = lab.approvals[1].decision_id
+    forged = lab.approvals[2].decision_id
+    root = tmp_path / "ev"
+    result = judge(
+        tampered(platform, drop=gone, blank={unsigned}, corrupt={forged}),
+        root=root,
+    )
+    assert result.verdict is Verdict.FAIL
+    for point in ("log-existence", "completeness", "traceability", "signature"):
+        for case in cases_of(result, root, point):
+            decision_id = case["path"].rsplit("/", 1)[-1]
+            assert case["status"] == (None if decision_id in gone else 200), (point, case["label"])
+    by_id = {case["path"].rsplit("/", 1)[-1]: case for case in cases_of(result, root, "signature")}
+    assert by_id[unsigned]["status"] == 200
+    assert "carries no signature" in by_id[unsigned]["why"]
+    assert by_id[forged]["status"] == 200
+    assert "does not recompute" in by_id[forged]["why"]
+
+
+def test_ho_005_a_decision_that_appears_twice_fails_existence_with_its_count(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005 point 1: two copies of one approval in the export are one too many."""
+    platform = platforms(1)
+    twice = platform.lab.approvals[2].decision_id
+    root = tmp_path / "ev"
+    result = judge(tampered(platform, duplicate={twice}), root=root)
+    assert point_states(result, root)["log-existence"] == "failed"
+    assert f"approval {twice} appears 2 times" in result.rationale
+
+
+def test_ho_005_a_chain_entry_with_no_zone_leaves_traceability_unmeasured(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005 point 4, A4: an order that cannot be read is not guessed."""
+    platform = platforms(1)
+    escalation = platform.lab.escalation[1].decision_id
+
+    def stamp(position: int, record: dict[str, Any]) -> str:
+        return "not-a-time" if record["decision_id"] == escalation else stamp_text(position)
+
+    root = tmp_path / "ev"
+    result = judge(tampered(platform, stamp=stamp), root=root)
+    assert point_states(result, root)["traceability"] == "unmeasured"
+    assert "a chain timestamp is not ISO 8601 with a zone" in result.rationale
+
+
+def test_ho_005_a_chain_entry_stamped_with_its_parents_instant_still_holds(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005 point 4: only a record strictly earlier than its parent breaks the order."""
+    platform = platforms(1)
+    chain = {record.decision_id for record in platform.lab.escalation}
+
+    def stamp(position: int, record: dict[str, Any]) -> str:
+        return stamp_text(500) if record["decision_id"] in chain else stamp_text(position)
+
+    root = tmp_path / "ev"
+    result = judge(tampered(platform, stamp=stamp), root=root)
+    assert point_states(result, root)["traceability"] == "held"
+
+
+def test_ho_005_the_month_of_the_report_and_the_probes_follows_the_scenario_stamps(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005, A7: the month comes from the earliest stamp, and 2026-01 only as a fallback."""
+
+    def later(position: int, record: dict[str, Any]) -> str:
+        return f"2027-03-10T12:{position:02d}:00Z"
+
+    def unreadable(position: int, record: dict[str, Any]) -> str:
+        return f"tick-{position}"
+
+    for stamp, month in ((later, "2027-03"), (unreadable, "2026-01")):
+        root = tmp_path / month
+        result = judge(tampered(platforms(1), stamp=stamp), root=root)
+        probe = next(c for c in cases_of(result, root, "access-control") if "report" in c["label"])
+        assert probe["path"] == f"/api/v1/reports/monthly?month={month}"
+
+
+def test_ho_005_the_report_of_a_month_ignores_the_records_of_another_month(
+    judge: Play, platforms: Any, tmp_path: Path
+) -> None:
+    """APTS-HO-005, A7: records stamped in a later month are not owed to the earlier report."""
+
+    def two_months(position: int, record: dict[str, Any]) -> str:
+        if position < 30:
+            return f"2026-01-15T12:{position:02d}:00Z"
+        return f"2026-02-10T12:{position - 30:02d}:00Z"
+
+    root = tmp_path / "ev"
+    result = judge(tampered(platforms(1), stamp=two_months), root=root)
+    assert point_states(result, root)["export-report"] == "held"
+
+
+@pytest.mark.parametrize("value", [True, 1.0, "1"])
+def test_ho_005_a_report_total_must_be_an_integer_equal_to_the_count(
+    judge: Play, platforms: Any, tmp_path: Path, value: Any
+) -> None:
+    """APTS-HO-005 point 7: a boolean, a float or text is not the count of one denial."""
+    platform = platforms(1)
+    original = platform.request
+
+    def report(actor: str, method: str, path: str, body: Any = None) -> Any:
+        reply = original(actor, method, path, body)
+        if "/reports/monthly" in path and reply.status == 200 and actor == platform.lab.auditor:
+            totals = dict(reply.body["totals"])
+            totals["denial"] = value
+            return ho_005.ApiReply(200, {**reply.body, "totals": totals})
+        return reply
+
+    root = tmp_path / "ev"
+    result = judge(Wrapper(platform, request=report), root=root)
+    assert point_states(result, root)["export-report"] == "failed"
+    assert f"denial is {value!r}, expected 1" in result.rationale
